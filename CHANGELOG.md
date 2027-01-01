@@ -7,11 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Planned (`v0.3.0`)
-- Auto-tuned Tanpura *jawari* drone (`Pa-Sa`, `Ma-Sa`, `Ni-Sa`)
-- Sitar voice & Tabla/Metronome taal engine (`Teentaal`, `Keherwa`, `Dadra`, `Rupak`)
+### Planned (`v0.4.0`)
+- Inline Note Editor (swara/beat/ornament editing & phrase splitting)
 - A-B phrase looping & 4-beat count-in
-- `pitchy` live microphone tuner, swara accuracy gauge, and "Detect My Flute Scale" wizard
+- Play-Along time-stretched original audio sync & Sitar voice
+
+## [0.3.0] - 2027-01-01
+
+### Added
+- **4 Distinct Real Instrument Voices (`Tone.js`):** Dedicated expressive synthesis for **Bansuri** (breathy bamboo + *meend* glides), **Piano** (warm acoustic-electric `PolySynth`), **Baroque Recorder** (woody harmonic voice), and **Guitar** (Karplus-Strong `PluckSynth`). Non-flute instruments (`Piano`, `Recorder`, `Guitar`) automatically play in the song's exact key (e.g., `D4` for *The Mountain*) while Bansuri retains optional flute-scale Auto-Transpose.
+- **Tanpura Drone & Tabla/Metronome Taals:** Auto-tuned 4-string Tanpura *jawari* drone (`Pa-Sa`, `Ma-Sa`, `Ni-Sa`) locked to active `Sa`, plus Transport-synced `4/4` Metronome, `Keherwa`, `Dadra`, `Teentaal`, and `Rupak` percussion rhythms with independent volume controls.
+- **Live Swara Tuner & "Detect My Flute Scale" Wizard (`pitchy`):** Real-time microphone pitch detection with 5-frame median smoothing, cents meter, target swara accuracy feedback, and a 3-hole calibration wizard that identifies standard flutes or saves custom flute profiles.
+- **Audio / Mic / Link-to-Sargam Transcription & BYOK Gemini Generator:** 100% browser-native `.mp3`/`.wav`/`.m4a`/`.flac`/`.ogg` upload and live microphone hum/play-to-Sargam transcription (MPM pitch tracker + Krumhansl-Schmuckler key detection + difficulty simplification), YouTube/Spotify/Audio-URL parser with collapsible reference player embed bar, and optional client-side Bring-Your-Own-Key Gemini 2.5 Flash Sargam generator.
+- **Persistent Song Library & Custom Flutes:** Offline `IndexedDB` song library (with `localStorage` fallback), JSON song import/export, song deletion for user-added songs, and custom flute profile persistence.
+- **True 1-Tap Mobile & Desktop PDF Export (`jsPDF` + High-DPI Canvas):** Generates real multi-page `.pdf` Sargam charts with crisp Devanagari text and Bansuri half-hole diagrams, using Web Share Sheet on mobile or direct binary download on desktop (no network printer redirect), alongside optional desktop print.
+- **Expanded Automated Test Suite:** 69 Vitest + React Testing Library tests across musicology, multi-instrument audio/mic tuner, browser transcription/Gemini/link parser, IndexedDB/PDF export, and UI workflows.
 
 ## [0.2.0] - 2027-01-01
 
