@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Clock,
   FileJson,
   Info,
   Mic,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { DifficultyLevel } from '../music/types';
 import type { ParsedSongLink } from '../analysis/types';
+import { YouTubeSectionPicker, formatMmSs } from './YouTubeSectionPicker';
 
 export type AddSongTab = 'song' | 'audio';
 
@@ -20,11 +22,18 @@ export interface TranscribeMeta {
   title?: string;
   artist?: string;
   difficulty: DifficultyLevel;
+  startSec?: number;
+  endSec?: number;
 }
 
 export interface TranscribeUrlMeta {
   title?: string;
   difficulty: DifficultyLevel;
+}
+
+export interface SongSectionRange {
+  startSec: number;
+  endSec: number;
 }
 
 export interface AddSongModalProps {
@@ -33,6 +42,7 @@ export interface AddSongModalProps {
   onGenerateFromSongOrLink?: (
     input: string,
     difficulty: DifficultyLevel,
+    range?: SongSectionRange,
   ) => Promise<void> | void;
   onTranscribeFile: (file: File, meta: TranscribeMeta) => Promise<void> | void;
   onTranscribeUrl?: (url: string, meta: TranscribeUrlMeta) => Promise<void> | void;
@@ -212,7 +222,14 @@ export function AddSongModal({
 
   const [activeTab, setActiveTab] = useState<AddSongTab>(initialTab);
   const [songInput, setSongInput] = useState('');
+  const [ytStartSec, setYtStartSec] = useState(0);
+  const [ytEndSec, setYtEndSec] = useState(45);
+
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [audioPreviewUrl, setAudioPreviewUrl] = useState<string | null>(null);
+  const [audioDurationSec, setAudioDurationSec] = useState<number>(0);
+  const [audioStartSec, setAudioStartSec] = useState<number>(0);
+  const [audioEndSec, setAudioEndSec] = useState<number>(45);
   const [isDragging, setIsDragging] = useState(false);
   const [songTitle, setSongTitle] = useState('');
   const [songArtist, setSongArtist] = useState('');
@@ -267,7 +284,12 @@ export function AddSongModal({
     if (!isOpen) {
       cleanupRecordingResources();
       setSongInput('');
+      setYtStartSec(0);
+      setYtEndSec(45);
       setSelectedFile(null);
+      setAudioDurationSec(0);
+      setAudioStartSec(0);
+      setAudioEndSec(45);
       setSongTitle('');
       setSongArtist('');
       setRecordSeconds(0);
@@ -277,6 +299,19 @@ export function AddSongModal({
       cleanupRecordingResources();
     };
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!selectedFile || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+      setAudioPreviewUrl(null);
+      setAudioDurationSec(0);
+      return;
+    }
+    const url = URL.createObjectURL(selectedFile);
+    setAudioPreviewUrl(url);
+    return () => {
+      URL.revokeObjectURL(url);
+    };
+  }, [selectedFile]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -290,6 +325,13 @@ export function AddSongModal({
   }, [isOpen, isBusy, isRecording, onClose]);
 
   const parsedLink = useMemo(() => parseLinkPreview(songInput), [songInput]);
+  const youtubeVideoId =
+    parsedLink?.kind === 'youtube' ? parsedLink.videoOrTrackId ?? null : null;
+
+  useEffect(() => {
+    setYtStartSec(0);
+    setYtEndSec(45);
+  }, [youtubeVideoId]);
 
   if (!isOpen) return null;
 
@@ -315,7 +357,14 @@ export function AddSongModal({
     }
 
     if (onGenerateFromSongOrLink) {
-      void onGenerateFromSongOrLink(trimmed, difficulty);
+      if (youtubeVideoId) {
+        void onGenerateFromSongOrLink(trimmed, difficulty, {
+          startSec: ytStartSec,
+          endSec: ytEndSec,
+        });
+      } else {
+        void onGenerateFromSongOrLink(trimmed, difficulty);
+      }
     }
   };
 
@@ -336,10 +385,13 @@ export function AddSongModal({
       return;
     }
     setLocalError(null);
+    const hasAudioRange =
+      audioDurationSec > 5 && audioEndSec > audioStartSec + 2;
     void onTranscribeFile(selectedFile, {
       title: songTitle.trim() || undefined,
       artist: songArtist.trim() || undefined,
       difficulty,
+      ...(hasAudioRange ? { startSec: audioStartSec, endSec: audioEndSec } : {}),
     });
   };
 
@@ -544,20 +596,43 @@ export function AddSongModal({
                 />
               </label>
 
-              {parsedLink?.embedUrl && (
-                <div
-                  className={`modal-embed-preview${isSpotifyEmbed ? ' is-spotify' : ''}`}
-                  data-testid="modal-embed-preview"
-                >
-                  <iframe
-                    className="modal-embed-iframe"
-                    src={parsedLink.embedUrl}
-                    title={`${getPlatformChipLabel(parsedLink.kind)} preview player`}
-                    allow="encrypted-media; picture-in-picture"
-                    loading="lazy"
-                    sandbox="allow-scripts allow-same-origin allow-presentation"
-                  />
-                </div>
+              {youtubeVideoId ? (
+                <YouTubeSectionPicker
+                  videoId={youtubeVideoId}
+                  startSec={ytStartSec}
+                  endSec={ytEndSec}
+                  disabled={isBusy}
+                  onChangeRange={(s, e) => {
+                    setYtStartSec(s);
+                    setYtEndSec(e);
+                  }}
+                />
+              ) : (
+                parsedLink?.embedUrl && (
+                  <div
+                    className={`modal-embed-preview${isSpotifyEmbed ? ' is-spotify' : ''}`}
+                    data-testid="modal-embed-preview"
+                  >
+                    <iframe
+                      className="modal-embed-iframe"
+                      src={parsedLink.embedUrl}
+                      title={`${getPlatformChipLabel(parsedLink.kind)} preview player`}
+                      allow="encrypted-media; picture-in-picture"
+                      loading="lazy"
+                      sandbox="allow-scripts allow-same-origin allow-presentation"
+                    />
+                  </div>
+                )
+              )}
+
+              {isSpotifyEmbed && (
+                <p className="modal-static-note">
+                  <Info size={14} aria-hidden="true" />
+                  <span>
+                    Tip: Paste a YouTube or YouTube Music link to pick an exact timestamp
+                    section for direct audio listening.
+                  </span>
+                </p>
               )}
 
               {renderDifficultySelector()}
@@ -569,7 +644,13 @@ export function AddSongModal({
                   disabled={isBusy || !songInput.trim()}
                 >
                   <Sparkles size={16} aria-hidden="true" />
-                  <span>{isBusy ? 'Generating Sheet…' : 'Get Sargam Sheet'}</span>
+                  <span>
+                    {isBusy
+                      ? 'Listening & Generating…'
+                      : youtubeVideoId
+                        ? `Get Sargam for ${formatMmSs(ytStartSec)} – ${formatMmSs(ytEndSec)}`
+                        : 'Get Sargam Sheet'}
+                  </span>
                 </button>
               </div>
 
@@ -630,6 +711,83 @@ export function AddSongModal({
                     </div>
                   )}
                 </div>
+
+                {selectedFile && audioPreviewUrl && (
+                  <div className="section-picker-card" data-testid="audio-section-picker">
+                    <audio
+                      controls
+                      className="audio-preview-player"
+                      src={audioPreviewUrl}
+                      onLoadedMetadata={(e) => {
+                        const rawDur = e.currentTarget.duration;
+                        if (Number.isFinite(rawDur) && rawDur >= 5) {
+                          const total = Math.floor(rawDur);
+                          setAudioDurationSec(total);
+                          setAudioStartSec(0);
+                          setAudioEndSec(Math.min(total, total <= 60 ? total : 45));
+                        }
+                      }}
+                    />
+                    {audioDurationSec > 5 && (
+                      <>
+                        <div className="section-picker-header">
+                          <span className="section-picker-title">
+                            <Clock size={14} aria-hidden="true" />
+                            <span>Select Audio Section</span>
+                          </span>
+                          <span className="section-picker-badge">
+                            {formatMmSs(audioStartSec)} – {formatMmSs(audioEndSec)} (
+                            {Math.max(5, audioEndSec - audioStartSec)}s)
+                          </span>
+                        </div>
+                        <div className="section-slider-group">
+                          <label className="section-slider-row">
+                            <span className="section-slider-label">Start</span>
+                            <input
+                              type="range"
+                              className="studio-range"
+                              aria-label="Audio section start timestamp"
+                              min={0}
+                              max={Math.max(0, audioDurationSec - 5)}
+                              step={1}
+                              value={audioStartSec}
+                              disabled={isLocked}
+                              onChange={(e) => {
+                                const nextStart = Number(e.target.value);
+                                setAudioStartSec(nextStart);
+                                if (audioEndSec < nextStart + 5) {
+                                  setAudioEndSec(Math.min(audioDurationSec, nextStart + 5));
+                                } else if (audioEndSec > nextStart + 120) {
+                                  setAudioEndSec(Math.min(audioDurationSec, nextStart + 120));
+                                }
+                              }}
+                            />
+                            <span className="section-slider-time">
+                              {formatMmSs(audioStartSec)}
+                            </span>
+                          </label>
+                          <label className="section-slider-row">
+                            <span className="section-slider-label">End</span>
+                            <input
+                              type="range"
+                              className="studio-range"
+                              aria-label="Audio section end timestamp"
+                              min={Math.min(audioDurationSec, audioStartSec + 5)}
+                              max={Math.min(audioDurationSec, audioStartSec + 120)}
+                              step={1}
+                              value={audioEndSec}
+                              disabled={isLocked}
+                              onChange={(e) => setAudioEndSec(Number(e.target.value))}
+                            />
+                            <span className="section-slider-time">
+                              {formatMmSs(audioEndSec)}
+                            </span>
+                          </label>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
 
                 <div className="modal-field-row">
                   <label className="modal-field">

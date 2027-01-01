@@ -20,6 +20,8 @@ export interface SongOrLinkRequest {
   input: string;
   difficulty: DifficultyLevel;
   fluteName?: string;
+  startSec?: number;
+  endSec?: number;
 }
 
 export interface AudioApiOptions extends TranscribeOptions {
@@ -29,6 +31,7 @@ export interface AudioApiOptions extends TranscribeOptions {
 const HEALTH_TIMEOUT_MS = 3500;
 const RAW_UPLOAD_MAX_BYTES = Math.floor(2.9 * 1024 * 1024); // 2.9 MB
 const TARGET_UPLOAD_SAMPLE_RATE = 8000;
+const TARGET_CLIP_SAMPLE_RATE = 16000;
 const MAX_UPLOAD_DURATION_SEC = 190; // ~3.04 MB 16-bit mono WAV -> ~4.05 MB base64
 const COMPRESSED_EXT_REGEX = /\.(mp3|m4a|ogg|webm)$/i;
 const COMPRESSED_MIME_REGEX = /^audio\/(mpeg|mp3|mp4|x-m4a|m4a|aac|ogg|webm)/i;
@@ -145,38 +148,58 @@ function encodeMonoWav16(samples: Float32Array, sampleRate: number): Uint8Array 
   return new Uint8Array(buffer);
 }
 
-function mixAndDownsampleTo8k(audioBuffer: AudioBuffer): {
+function mixAndDownsampleAudio(
+  audioBuffer: AudioBuffer,
+  startSec?: number,
+  endSec?: number,
+): {
   samples: Float32Array;
+  sampleRate: number;
   durationSec: number;
 } {
   const srcRate = audioBuffer.sampleRate;
-  const maxSrcSamples = Math.min(
+  const totalSec = audioBuffer.length / srcRate;
+  const sliceStartSec =
+    typeof startSec === 'number' && Number.isFinite(startSec) && startSec > 0
+      ? Math.min(startSec, Math.max(0, totalSec - 1))
+      : 0;
+  const requestedEndSec =
+    typeof endSec === 'number' && Number.isFinite(endSec) && endSec > sliceStartSec
+      ? Math.min(endSec, totalSec)
+      : totalSec;
+  const effectiveDurationSec = Math.min(MAX_UPLOAD_DURATION_SEC, Math.max(0.1, requestedEndSec - sliceStartSec));
+
+  const startSample = Math.min(audioBuffer.length - 1, Math.max(0, Math.floor(sliceStartSec * srcRate)));
+  const endSample = Math.min(
     audioBuffer.length,
-    Math.floor(MAX_UPLOAD_DURATION_SEC * srcRate),
+    Math.max(startSample + 1, Math.floor((sliceStartSec + effectiveDurationSec) * srcRate)),
   );
+  const sliceLen = endSample - startSample;
+
   const numChannels = Math.max(1, audioBuffer.numberOfChannels);
-  const mono = new Float32Array(maxSrcSamples);
+  const mono = new Float32Array(sliceLen);
   const invCh = 1 / numChannels;
 
   for (let ch = 0; ch < numChannels; ch++) {
     const data = audioBuffer.getChannelData(ch);
-    for (let i = 0; i < maxSrcSamples; i++) {
-      mono[i] += data[i] * invCh;
+    for (let i = 0; i < sliceLen; i++) {
+      mono[i] += data[startSample + i] * invCh;
     }
   }
 
-  const durationSec = maxSrcSamples / srcRate;
-  if (srcRate <= TARGET_UPLOAD_SAMPLE_RATE) {
-    return { samples: mono, durationSec };
+  const durationSec = sliceLen / srcRate;
+  const targetRate = durationSec <= 90 ? TARGET_CLIP_SAMPLE_RATE : TARGET_UPLOAD_SAMPLE_RATE;
+  if (srcRate <= targetRate) {
+    return { samples: mono, sampleRate: srcRate, durationSec };
   }
 
-  const ratio = srcRate / TARGET_UPLOAD_SAMPLE_RATE;
-  const outLength = Math.max(1, Math.floor(maxSrcSamples / ratio));
+  const ratio = srcRate / targetRate;
+  const outLength = Math.max(1, Math.floor(sliceLen / ratio));
   const out = new Float32Array(outLength);
 
   for (let i = 0; i < outLength; i++) {
     const start = Math.floor(i * ratio);
-    const end = Math.min(maxSrcSamples, Math.max(start + 1, Math.floor((i + 1) * ratio)));
+    const end = Math.min(sliceLen, Math.max(start + 1, Math.floor((i + 1) * ratio)));
     let sum = 0;
     for (let j = start; j < end; j++) {
       sum += mono[j];
@@ -184,24 +207,35 @@ function mixAndDownsampleTo8k(audioBuffer: AudioBuffer): {
     out[i] = sum / (end - start);
   }
 
-  return { samples: out, durationSec };
+  return { samples: out, sampleRate: targetRate, durationSec };
 }
 
 /**
  * Prepares an uploaded audio File for the Vercel serverless AI transcription API:
- * - Compressed audio (mp3/m4a/ogg/webm) <= 2.9 MB is base64-encoded directly.
- * - Larger or uncompressed files (wav/flac) are decoded, mixed to mono, and
- *   downsampled to 8 kHz 16-bit PCM WAV (up to 190s, ~3.0 MB raw / ~4.0 MB base64).
+ * - When no clip slice is requested and compressed audio <= 2.9 MB, base64-encodes directly.
+ * - Otherwise decodes, slices [startSec, endSec], mixes to mono, and downsamples to
+ *   16 kHz (clips <= 90s) or 8 kHz (up to 190s) 16-bit PCM WAV (~3 MB raw / ~4 MB base64).
  */
-export async function prepareAudioForApiUpload(file: File): Promise<PreparedAudioUpload> {
+export async function prepareAudioForApiUpload(
+  file: File,
+  startSec?: number,
+  endSec?: number,
+): Promise<PreparedAudioUpload> {
   if (!file || file.size === 0) {
     throw new Error('Audio file is empty or unreadable.');
   }
 
+  const hasExplicitSlice =
+    typeof startSec === 'number' &&
+    typeof endSec === 'number' &&
+    Number.isFinite(startSec) &&
+    Number.isFinite(endSec) &&
+    endSec > startSec;
+
   const isCompressed =
     COMPRESSED_EXT_REGEX.test(file.name) || COMPRESSED_MIME_REGEX.test(file.type);
 
-  if (isCompressed && file.size <= RAW_UPLOAD_MAX_BYTES) {
+  if (!hasExplicitSlice && isCompressed && file.size <= RAW_UPLOAD_MAX_BYTES) {
     const buf = await readFileAsArrayBuffer(file);
     return {
       audioBase64: bytesToBase64(new Uint8Array(buf)),
@@ -231,8 +265,12 @@ export async function prepareAudioForApiUpload(file: File): Promise<PreparedAudi
     }
   }
 
-  const { samples, durationSec } = mixAndDownsampleTo8k(decoded);
-  const wavBytes = encodeMonoWav16(samples, TARGET_UPLOAD_SAMPLE_RATE);
+  const { samples, sampleRate, durationSec } = mixAndDownsampleAudio(
+    decoded,
+    startSec,
+    endSec,
+  );
+  const wavBytes = encodeMonoWav16(samples, sampleRate);
 
   return {
     audioBase64: bytesToBase64(wavBytes),
@@ -278,6 +316,8 @@ export async function requestSargamFromSongOrLink(
         input,
         difficulty: params.difficulty,
         ...(params.fluteName ? { fluteName: params.fluteName } : {}),
+        ...(params.startSec !== undefined ? { startSec: params.startSec } : {}),
+        ...(params.endSec !== undefined ? { endSec: params.endSec } : {}),
       }),
     });
   } catch {
@@ -324,7 +364,7 @@ export async function requestSargamFromAudio(
   const base = getApiBaseUrl();
   try {
     options.onProgress?.(0.1, 'Preparing audio for AI transcription');
-    const prepared = await prepareAudioForApiUpload(file);
+    const prepared = await prepareAudioForApiUpload(file, options.startSec, options.endSec);
 
     options.onProgress?.(0.35, 'Listening & transcribing with AI');
     const inferredTitle =
@@ -346,6 +386,8 @@ export async function requestSargamFromAudio(
         ...(options.artist?.trim() ? { artist: options.artist.trim() } : {}),
         difficulty: options.difficulty,
         ...(options.fluteName ? { fluteName: options.fluteName } : {}),
+        ...(options.startSec !== undefined ? { startSec: options.startSec } : {}),
+        ...(options.endSec !== undefined ? { endSec: options.endSec } : {}),
       }),
     });
 

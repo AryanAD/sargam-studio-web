@@ -509,7 +509,7 @@ describe('directAudioFetch & apiClient', () => {
     // RIFF....WAVE header + 8000 Hz sample rate at bytes 24..27 (little-endian)
     expect(decodedBytes.subarray(0, 4).toString('ascii')).toBe('RIFF');
     expect(decodedBytes.subarray(8, 12).toString('ascii')).toBe('WAVE');
-    expect(decodedBytes.readUInt32LE(24)).toBe(8000);
+    expect(decodedBytes.readUInt32LE(24)).toBe(16000);
     expect(decodedBytes.readUInt16LE(22)).toBe(1); // mono
     expect(decodedBytes.readUInt16LE(34)).toBe(16); // 16-bit PCM
   });

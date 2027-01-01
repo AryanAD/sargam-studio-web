@@ -97,7 +97,7 @@ describe('AddSongModal v0.5.0 (Clean 2-Tab Zero-Jargon UX)', () => {
     expect(screen.queryByTestId('ai-backend-static-note')).not.toBeInTheDocument();
   });
 
-  it('shows YouTube embed preview and submits Song Name or Link via onGenerateFromSongOrLink', () => {
+  it('shows interactive YouTube timestamp section picker and submits selected startSec/endSec via onGenerateFromSongOrLink', () => {
     const onGenerateFromSongOrLink = vi.fn();
 
     render(
@@ -113,18 +113,21 @@ describe('AddSongModal v0.5.0 (Clean 2-Tab Zero-Jargon UX)', () => {
     fireEvent.change(input, { target: { value: 'https://youtu.be/dQw4w9WgXcQ' } });
 
     expect(screen.getByTestId('detected-platform-chip')).toHaveTextContent('YouTube');
-    const previewWrap = screen.getByTestId('modal-embed-preview');
-    const iframe = previewWrap.querySelector('iframe');
-    expect(iframe).toHaveAttribute('src', 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ');
+    expect(screen.getByTestId('youtube-section-picker')).toBeInTheDocument();
+    expect(screen.getByTestId('section-range-readout')).toHaveTextContent('0:00 – 0:45 (45s)');
+
+    fireEvent.change(screen.getByLabelText('Section start timestamp'), { target: { value: '30' } });
+    fireEvent.change(screen.getByLabelText('Section end timestamp'), { target: { value: '65' } });
+    expect(screen.getByTestId('section-range-readout')).toHaveTextContent('0:30 – 1:05 (35s)');
 
     fireEvent.click(screen.getByRole('button', { name: 'Pro' }));
-    fireEvent.click(screen.getByRole('button', { name: /Get Sargam Sheet/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Get Sargam for 0:30 – 1:05/i }));
 
     expect(onGenerateFromSongOrLink).toHaveBeenCalledTimes(1);
-    expect(onGenerateFromSongOrLink).toHaveBeenCalledWith(
-      'https://youtu.be/dQw4w9WgXcQ',
-      'pro',
-    );
+    expect(onGenerateFromSongOrLink).toHaveBeenCalledWith('https://youtu.be/dQw4w9WgXcQ', 'pro', {
+      startSec: 30,
+      endSec: 65,
+    });
   });
 
   it('routes direct .mp3 URLs to onTranscribeUrl when clicking Get Sargam Sheet', () => {

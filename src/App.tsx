@@ -543,16 +543,25 @@ export function App() {
   }, [isAddingSong]);
 
   const handleGenerateFromSongOrLink = useCallback(
-    async (input: string, difficulty: DifficultyLevel) => {
+    async (
+      input: string,
+      difficulty: DifficultyLevel,
+      range?: { startSec: number; endSec: number },
+    ) => {
       setIsAddingSong(true);
       setAddSongError(null);
       setAddSongProgress(25);
-      setAddSongStage('Generating Sargam sheet…');
+      setAddSongStage(
+        range
+          ? 'Listening to selected clip & generating Sargam…'
+          : 'Generating Sargam sheet…',
+      );
       try {
         const generated = await requestSargamFromSongOrLink({
           input,
           difficulty,
           fluteName: fluteProfile.name,
+          ...(range ? { startSec: range.startSec, endSec: range.endSec } : {}),
         });
         setAddSongProgress(95);
         setAddSongStage('Saving song…');
@@ -581,6 +590,8 @@ export function App() {
           difficulty: meta.difficulty,
           title: meta.title,
           artist: meta.artist,
+          startSec: meta.startSec,
+          endSec: meta.endSec,
           fluteName: fluteProfile.name,
           onProgress: (progress, stage) => {
             const pct =

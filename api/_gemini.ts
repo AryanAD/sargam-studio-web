@@ -25,6 +25,8 @@ export interface GeminiSongOrLinkParams {
   sourceUrl?: string;
   sourcePlatform?: 'youtube' | 'spotify' | 'audio_url' | 'mic';
   embedUrl?: string;
+  startSec?: number;
+  endSec?: number;
 }
 
 export interface GeminiAudioParams {
@@ -35,6 +37,8 @@ export interface GeminiAudioParams {
   artist?: string;
   difficulty: DifficultyLevel;
   fluteName?: string;
+  startSec?: number;
+  endSec?: number;
 }
 
 export type GeminiTranscribeParams = GeminiSongOrLinkParams | GeminiAudioParams;
@@ -82,6 +86,13 @@ const DIFFICULTY_GUIDANCE: Record<DifficultyLevel, string> = {
     'Pro level: include authentic melodic nuances, "meend" with valid "glideFrom" swaras, "kan"/"gamak" ornaments where musically fitting, and expressive phrasing.',
 };
 
+function formatMmSs(totalSec: number): string {
+  const safe = Math.max(0, Math.floor(totalSec));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
 const SCHEMA_PROMPT = `Return ONLY valid JSON matching this exact shape:
 {
   "title": "Song Title",
@@ -93,9 +104,11 @@ const SCHEMA_PROMPT = `Return ONLY valid JSON matching this exact shape:
   "taal": "keherwa",
   "sections": [
     {
-      "label": "1. Intro / Alap",
+      "label": "1. 0:30–0:45 · Opening Phrase",
       "description": "Short 1-line phrase description",
       "tip": "Concise bansuri breath/fingering tip",
+      "startSec": 30,
+      "endSec": 45,
       "notes": [
         {
           "swaraKey": "S",
@@ -115,7 +128,7 @@ Rules:
 - "bpm" must be between 30 and 260.
 - "tonicMidi" must be an integer between 24 and 96 (e.g. 60=C4, 62=D4, 64=E4, 65=F4, 67=G4, 69=A4).
 - "taal" must be one of: "keherwa", "dadra", "teentaal", "rupak", "metronome", "off".
-- Include 3 to 5 musical sections (e.g., Intro/Alap, Verse/Sthayi, Chorus/Hook, Bridge/Antara), each with 8 to 24 notes.
+- Each section MUST contain a real, playable continuous melody (10 to 28 notes per section — NEVER 2–4 random filler notes!).
 - Omit "ornament", "glideFrom", and "lyric" when not needed.`;
 
 export function getGeminiModel(): string {
@@ -282,11 +295,22 @@ export function normalizeGeminiResponse(
         ? secRec.tip.trim()
         : undefined;
 
+    const rawStartSec =
+      typeof secRec.startSec === 'number' && Number.isFinite(secRec.startSec) && secRec.startSec >= 0
+        ? Number(secRec.startSec.toFixed(2))
+        : undefined;
+    const rawEndSec =
+      typeof secRec.endSec === 'number' && Number.isFinite(secRec.endSec) && secRec.endSec >= 0
+        ? Number(secRec.endSec.toFixed(2))
+        : undefined;
+
     sections.push({
       id: `ai-sec-${sections.length + 1}`,
       label,
       description,
       ...(tip ? { tip } : {}),
+      ...(rawStartSec !== undefined ? { startSec: rawStartSec } : {}),
+      ...(rawEndSec !== undefined ? { endSec: rawEndSec } : {}),
       notes,
     });
   }
@@ -343,22 +367,63 @@ export async function generateSargamWithGemini(
   const parts: Array<Record<string, unknown>> = [];
 
   if (params.mode === 'song_or_link') {
-    const prompt = [
-      'You are an expert Hindustani classical & Bansuri musicologist.',
-      `Create a complete, musically accurate multi-section Indian Sargam practice chart for the song: "${params.title}"${params.artist ? ` by ${params.artist}` : ''}.`,
-      params.sourceUrl ? `Reference link: ${params.sourceUrl}` : '',
-      fluteNote,
-      DIFFICULTY_GUIDANCE[params.difficulty],
-      SCHEMA_PROMPT,
-    ]
-      .filter(Boolean)
-      .join('\n\n');
+    const isYouTubeClip = params.sourcePlatform === 'youtube' && Boolean(params.sourceUrl);
+    if (isYouTubeClip && params.sourceUrl) {
+      const clipStart = Math.max(0, Math.floor(params.startSec ?? 0));
+      const clipEnd = Math.max(clipStart + 5, Math.ceil(params.endSec ?? clipStart + 45));
+      const clipLen = clipEnd - clipStart;
+      const rangeText = `${formatMmSs(clipStart)}–${formatMmSs(clipEnd)}`;
 
-    parts.push({ text: prompt });
+      parts.push({
+        fileData: {
+          fileUri: params.sourceUrl,
+        },
+        videoMetadata: {
+          startOffset: `${clipStart}s`,
+          endOffset: `${clipEnd}s`,
+          fps: 0.25,
+        },
+      });
+
+      const prompt = [
+        'You are an expert Hindustani classical & Bansuri musicologist and audio transcriber.',
+        `LISTEN DIRECTLY to the audio track in the attached YouTube clip of "${params.title}"${params.artist ? ` by ${params.artist}` : ''} from ${formatMmSs(clipStart)} to ${formatMmSs(clipEnd)} (${clipLen} seconds).`,
+        `Transcribe ONLY the actual foreground vocal, flute, or lead instrumental melody heard inside ${rangeText}. Do NOT invent notes from other parts of the song.`,
+        `Break this ${clipLen}-second clip into 1 to 3 consecutive timestamped phrase sections (e.g., "1. ${formatMmSs(clipStart)}–..." covering ~10–25 seconds each) with numeric startSec and endSec matching the exact video timestamps.`,
+        'Every section MUST contain a complete, continuous, recognizable melodic phrase of 10 to 28 notes matching the real rhythm and pitch contour heard — NEVER output tiny 2–4 note fragments.',
+        `Include "(${rangeText})" in the title only if helpful, or keep the clean song title "${params.title}".`,
+        fluteNote,
+        DIFFICULTY_GUIDANCE[params.difficulty],
+        SCHEMA_PROMPT,
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      parts.push({ text: prompt });
+    } else {
+      const prompt = [
+        'You are an expert Hindustani classical & Bansuri musicologist.',
+        `Create a complete, musically accurate multi-section Indian Sargam practice chart for the song: "${params.title}"${params.artist ? ` by ${params.artist}` : ''}.`,
+        params.sourceUrl ? `Reference link: ${params.sourceUrl}` : '',
+        'Include 2 to 4 clearly labeled recognizable sections (e.g. Intro, Verse/Sthayi, Chorus/Hook), each with 10 to 24 continuous playable notes.',
+        fluteNote,
+        DIFFICULTY_GUIDANCE[params.difficulty],
+        SCHEMA_PROMPT,
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      parts.push({ text: prompt });
+    }
   } else {
+    const rangeHint =
+      params.startSec !== undefined && params.endSec !== undefined
+        ? `This audio clip corresponds to ${formatMmSs(params.startSec)}–${formatMmSs(params.endSec)} of the song. Label sections with these exact timestamps.`
+        : '';
     const prompt = [
       'You are an expert Hindustani classical & Bansuri musicologist and audio transcriber.',
-      'Listen carefully to the attached audio recording. Identify the main vocal or instrumental melody, determine the tonic (Sa), scale/thaat, and tempo (BPM), and transcribe the melody into a clean multi-section Indian Sargam chart.',
+      'Listen carefully to the attached audio recording. Identify the main vocal or instrumental melody, determine the tonic (Sa), scale/thaat, and tempo (BPM), and transcribe the melody into 1 to 3 continuous, playable Indian Sargam phrase sections (10 to 28 notes per section).',
+      rangeHint,
       params.title ? `Song title hint: "${params.title}"` : '',
       params.artist ? `Artist hint: "${params.artist}"` : '',
       fluteNote,

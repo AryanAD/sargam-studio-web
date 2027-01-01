@@ -35,9 +35,13 @@ export { AddSongModal } from './AddSongModal';
 export type {
   AddSongModalProps,
   AddSongTab,
+  SongSectionRange,
   TranscribeMeta,
   TranscribeUrlMeta,
 } from './AddSongModal';
+
+export { YouTubeSectionPicker, formatMmSs } from './YouTubeSectionPicker';
+export type { YouTubeSectionPickerProps } from './YouTubeSectionPicker';
 
 export { MicTunerModal } from './MicTunerModal';
 export type { MicTunerModalProps, MicTunerTab } from './MicTunerModal';

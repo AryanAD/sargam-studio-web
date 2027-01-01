@@ -4,7 +4,49 @@ import { generateSargamWithGemini } from './_gemini.js';
 import { resolveSongMetadata } from './_oembed.js';
 
 const MAX_BODY_BYTES = Math.floor(4.2 * 1024 * 1024); // 4.2 MB
+const MAX_CLIP_DURATION_SEC = 180;
 const VALID_DIFFICULTIES = new Set<DifficultyLevel>(['beginner', 'intermediate', 'pro']);
+
+function parseClipRange(
+  rawStart: unknown,
+  rawEnd: unknown,
+): { startSec?: number; endSec?: number; error?: string } {
+  if (rawStart === undefined && rawEnd === undefined) {
+    return {};
+  }
+  const startSec = typeof rawStart === 'number' ? rawStart : Number(rawStart);
+  const endSec = typeof rawEnd === 'number' ? rawEnd : Number(rawEnd);
+  if (!Number.isFinite(startSec) || !Number.isFinite(endSec)) {
+    return { error: 'Timestamp range startSec and endSec must be valid numbers.' };
+  }
+  if (startSec < 0) {
+    return { error: 'Timestamp startSec must be >= 0.' };
+  }
+  if (endSec <= startSec + 2) {
+    return { error: 'Selected section must be at least 3 seconds long.' };
+  }
+  if (endSec - startSec > MAX_CLIP_DURATION_SEC) {
+    return {
+      error: `Selected section cannot exceed ${MAX_CLIP_DURATION_SEC} seconds (3 minutes).`,
+    };
+  }
+  return {
+    startSec: Math.floor(startSec),
+    endSec: Math.ceil(endSec),
+  };
+}
+
+function appendYouTubeClipParams(
+  embedUrl: string | undefined,
+  startSec: number | undefined,
+  endSec: number | undefined,
+): string | undefined {
+  if (!embedUrl || startSec === undefined || endSec === undefined) {
+    return embedUrl;
+  }
+  const sep = embedUrl.includes('?') ? '&' : '?';
+  return `${embedUrl}${sep}start=${Math.floor(startSec)}&end=${Math.ceil(endSec)}`;
+}
 
 function parseBody(rawBody: unknown): Record<string, unknown> | null {
   if (!rawBody) return null;
@@ -106,6 +148,12 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
       ? body.fluteName.trim().slice(0, 64)
       : undefined;
 
+  const clipRange = parseClipRange(body.startSec, body.endSec);
+  if (clipRange.error) {
+    res.status(400).json({ error: clipRange.error });
+    return;
+  }
+
   const rate = checkRateLimit(req);
   if (!rate.allowed) {
     res.setHeader('Retry-After', String(rate.retryAfterSec));
@@ -127,6 +175,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
       }
 
       const meta = await resolveSongMetadata(input);
+      const embedUrl =
+        meta.platform === 'youtube'
+          ? appendYouTubeClipParams(meta.embedUrl, clipRange.startSec, clipRange.endSec)
+          : meta.embedUrl;
+
       const doc = await generateSargamWithGemini(
         {
           mode: 'song_or_link',
@@ -137,7 +190,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
           fluteName,
           sourceUrl: meta.sourceUrl,
           sourcePlatform: meta.platform,
-          embedUrl: meta.embedUrl,
+          embedUrl,
+          startSec: clipRange.startSec,
+          endSec: clipRange.endSec,
         },
         apiKey,
       );
@@ -182,6 +237,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
         artist,
         difficulty,
         fluteName,
+        startSec: clipRange.startSec,
+        endSec: clipRange.endSec,
       },
       apiKey,
     );

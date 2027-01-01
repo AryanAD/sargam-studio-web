@@ -396,6 +396,99 @@ describe('POST /api/transcribe', () => {
     expect(Number(blocked.headers['retry-after'])).toBeGreaterThan(0);
     expect((blocked.jsonBody as { retryAfterSec: number }).retryAfterSec).toBeGreaterThan(0);
   });
+
+  it('sends YouTube fileData + videoMetadata startOffset/endOffset when startSec/endSec are given and syncs embedUrl', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ title: 'Kesariya', author_name: 'Sony Music India' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        makeGeminiHttpResponse({
+          ...SAMPLE_GEMINI_PAYLOAD,
+          sections: [
+            {
+              ...SAMPLE_GEMINI_PAYLOAD.sections[0],
+              startSec: 30,
+              endSec: 75,
+            },
+          ],
+        }),
+      );
+
+    const mock = createMockResponse();
+    await transcribeHandler(
+      {
+        method: 'POST',
+        headers: { 'x-forwarded-for': '203.0.113.55' },
+        body: {
+          mode: 'song_or_link',
+          input: 'https://music.youtube.com/watch?v=BddP6PYo2gs',
+          difficulty: 'beginner',
+          startSec: 30,
+          endSec: 75,
+        },
+      },
+      mock.res,
+    );
+
+    expect(mock.statusCode).toBe(200);
+    const doc = validateSongDocument(mock.jsonBody);
+    expect(doc.embedUrl).toBe('https://www.youtube-nocookie.com/embed/BddP6PYo2gs?start=30&end=75');
+    expect(doc.sections[0].startSec).toBe(30);
+    expect(doc.sections[0].endSec).toBe(75);
+
+    const [, geminiInit] = fetchSpy.mock.calls[1];
+    const parsedReq = JSON.parse(String(geminiInit?.body)) as {
+      contents: Array<{
+        parts: Array<{
+          fileData?: { fileUri: string };
+          videoMetadata?: { startOffset: string; endOffset: string; fps: number };
+        }>;
+      }>;
+    };
+    expect(parsedReq.contents[0].parts[0]).toEqual({
+      fileData: { fileUri: 'https://www.youtube.com/watch?v=BddP6PYo2gs' },
+      videoMetadata: { startOffset: '30s', endOffset: '75s', fps: 0.25 },
+    });
+  });
+
+  it('rejects invalid timestamp ranges (endSec <= startSec or > 180s) with HTTP 400', async () => {
+    const m1 = createMockResponse();
+    await transcribeHandler(
+      {
+        method: 'POST',
+        headers: {},
+        body: {
+          mode: 'song_or_link',
+          input: 'https://youtu.be/BddP6PYo2gs',
+          startSec: 60,
+          endSec: 50,
+        },
+      },
+      m1.res,
+    );
+    expect(m1.statusCode).toBe(400);
+
+    const m2 = createMockResponse();
+    await transcribeHandler(
+      {
+        method: 'POST',
+        headers: {},
+        body: {
+          mode: 'song_or_link',
+          input: 'https://youtu.be/BddP6PYo2gs',
+          startSec: 0,
+          endSec: 250,
+        },
+      },
+      m2.res,
+    );
+    expect(m2.statusCode).toBe(400);
+  });
 });
 
 describe('Vercel Node ESM import hygiene', () => {
