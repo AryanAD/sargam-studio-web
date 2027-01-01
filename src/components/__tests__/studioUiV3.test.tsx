@@ -54,59 +54,68 @@ const SAMPLE_TARGET_NOTE: ResolvedNote = {
 };
 
 describe('AddSongModal', () => {
-  it('switches across Upload, Hum/Record, and Link/Tab Audio tabs and submits file callback', () => {
+  it('renders 2 clean tabs (Song Name or Link & Upload Audio or Hum), detects platforms, and submits callbacks', () => {
     const onClose = vi.fn();
+    const onGenerateFromSongOrLink = vi.fn();
     const onTranscribeFile = vi.fn();
-    const onCaptureTabAudio = vi.fn();
     const onImportJson = vi.fn();
 
     render(
       <AddSongModal
         isOpen
         onClose={onClose}
+        onGenerateFromSongOrLink={onGenerateFromSongOrLink}
         onTranscribeFile={onTranscribeFile}
-        onCaptureTabAudio={onCaptureTabAudio}
-        tabCaptureSupported
         onImportJson={onImportJson}
         progress={45}
-        progressStage="Detecting pitch contour…"
+        progressStage="Generating Sargam sheet…"
       />,
     );
 
     expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getAllByRole('tab')).toHaveLength(2);
+    expect(screen.getByRole('tab', { name: /Song Name or Link/i })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(screen.getByRole('tab', { name: /Upload Audio or Hum/i })).toBeInTheDocument();
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '45');
-    expect(screen.getByText('Detecting pitch contour…')).toBeInTheDocument();
+    expect(screen.getByText('Generating Sargam sheet…')).toBeInTheDocument();
 
-    // Upload Audio tab
+    // Tab 1: Song Name or Link
+    const songInput = screen.getByPlaceholderText(/The Mountain by Gorillaz/i);
+
+    fireEvent.change(songInput, { target: { value: 'https://youtu.be/dQw4w9WgXcQ' } });
+    expect(screen.getByTestId('detected-platform-chip')).toHaveTextContent('YouTube');
+
+    fireEvent.change(songInput, {
+      target: { value: 'https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC' },
+    });
+    expect(screen.getByTestId('detected-platform-chip')).toHaveTextContent('Spotify');
+
+    fireEvent.change(songInput, { target: { value: 'Kesariya' } });
+    expect(screen.getByTestId('detected-platform-chip')).toHaveTextContent('Song Search');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Beginner' }));
+    fireEvent.click(screen.getByRole('button', { name: /Get Sargam Sheet/i }));
+    expect(onGenerateFromSongOrLink).toHaveBeenCalledTimes(1);
+    expect(onGenerateFromSongOrLink).toHaveBeenCalledWith('Kesariya', 'beginner');
+
+    // Tab 2: Upload Audio or Hum
+    fireEvent.click(screen.getByRole('tab', { name: /Upload Audio or Hum/i }));
     const fileInput = screen.getByLabelText('Choose audio file');
     const audioFile = new File(['dummy-audio'], 'tum_hi_ho.mp3', { type: 'audio/mpeg' });
     fireEvent.change(fileInput, { target: { files: [audioFile] } });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Beginner' }));
     fireEvent.click(screen.getByRole('button', { name: /Convert to Sargam/i }));
-
     expect(onTranscribeFile).toHaveBeenCalledTimes(1);
     expect(onTranscribeFile).toHaveBeenCalledWith(audioFile, {
       title: 'tum hi ho',
       artist: undefined,
       difficulty: 'beginner',
-      usePolyphonicSeparation: true,
     });
 
-    // Switch to Link / Tab Audio tab
-    fireEvent.click(screen.getByRole('tab', { name: /Link \/ Tab Audio/i }));
-    const linkInput = screen.getByPlaceholderText(/Paste https:\/\/youtu\.be/i);
-
-    fireEvent.change(linkInput, { target: { value: 'https://youtu.be/dQw4w9WgXcQ' } });
-    expect(screen.getByTestId('detected-platform-chip')).toHaveTextContent('YouTube');
-
-    fireEvent.change(linkInput, {
-      target: { value: 'https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC' },
-    });
-    expect(screen.getByTestId('detected-platform-chip')).toHaveTextContent('Spotify');
-
-    fireEvent.change(linkInput, { target: { value: 'Kesariya' } });
-    expect(screen.getByTestId('detected-platform-chip')).toHaveTextContent('Song Query');
+    // Footer Import JSON shortcut
     expect(screen.getByRole('button', { name: /Import JSON/i })).toBeInTheDocument();
 
     // Escape closes modal
@@ -118,38 +127,35 @@ describe('AddSongModal', () => {
     const { rerender } = render(
       <AddSongModal
         isOpen
-        initialTab="link"
+        initialTab="song"
         onClose={vi.fn()}
         onTranscribeFile={vi.fn()}
-        tabCaptureSupported
       />,
     );
 
-    const linkInput = screen.getByPlaceholderText(/Paste https:\/\/youtu\.be/i);
-    fireEvent.change(linkInput, { target: { value: 'Kesariya' } });
-    expect(linkInput).toHaveValue('Kesariya');
+    const songInput = screen.getByPlaceholderText(/The Mountain by Gorillaz/i);
+    fireEvent.change(songInput, { target: { value: 'Kesariya' } });
+    expect(songInput).toHaveValue('Kesariya');
 
-    // Close and reopen — stale linkInput should be cleared
+    // Close and reopen — stale songInput should be cleared
     rerender(
       <AddSongModal
         isOpen={false}
-        initialTab="link"
+        initialTab="song"
         onClose={vi.fn()}
         onTranscribeFile={vi.fn()}
-        tabCaptureSupported
       />,
     );
     rerender(
       <AddSongModal
         isOpen
-        initialTab="link"
+        initialTab="song"
         onClose={vi.fn()}
         onTranscribeFile={vi.fn()}
-        tabCaptureSupported
       />,
     );
 
-    expect(screen.getByPlaceholderText(/Paste https:\/\/youtu\.be/i)).toHaveValue('');
+    expect(screen.getByPlaceholderText(/The Mountain by Gorillaz/i)).toHaveValue('');
   });
 });
 

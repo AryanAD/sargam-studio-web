@@ -181,7 +181,7 @@ export function extractCenterLead(
   audioBuffer: AudioBuffer,
   startSec = 0,
   endSec?: number,
-  maxDurationSec = 180,
+  maxDurationSec = 420,
 ): { samples: Float32Array; sampleRate: number } {
   const srcRate = audioBuffer.sampleRate;
   const safeStart = Math.max(0, Number.isFinite(startSec) ? startSec : 0);

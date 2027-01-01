@@ -41,186 +41,150 @@ const SAMPLE_NOTE: ResolvedNote = {
   },
 };
 
-describe('AddSongModal v0.4.0 (Zero-API-Key Algorithmic UX)', () => {
-  it('renders zero Gemini or API Key inputs/labels across all 3 tabs', () => {
+describe('AddSongModal v0.5.0 (Clean 2-Tab Zero-Jargon UX)', () => {
+  it('renders exactly 2 tabs with zero Gemini, API Key, or Tab Capture text across both tabs', () => {
     const { container } = render(
       <AddSongModal
         isOpen
         onClose={vi.fn()}
+        onGenerateFromSongOrLink={vi.fn()}
         onTranscribeFile={vi.fn()}
-        onCaptureTabAudio={vi.fn()}
         onTranscribeUrl={vi.fn()}
-        tabCaptureSupported
+        aiBackendReady
       />,
     );
 
-    const tabs = [/Upload Audio/i, /Hum \/ Record/i, /Link \/ Tab Audio/i];
-    for (const tabRegex of tabs) {
-      fireEvent.click(screen.getByRole('tab', { name: tabRegex }));
+    const tabs = screen.getAllByRole('tab');
+    expect(tabs).toHaveLength(2);
+    expect(tabs[0]).toHaveTextContent('Song Name or Link');
+    expect(tabs[1]).toHaveTextContent('Upload Audio or Hum');
+
+    for (const tab of tabs) {
+      fireEvent.click(tab);
       expect(container.textContent).not.toMatch(/gemini/i);
+      expect(container.textContent).not.toMatch(/api key/i);
+      expect(container.textContent).not.toMatch(/tab capture|capture playing tab/i);
       expect(screen.queryByLabelText(/api key/i)).not.toBeInTheDocument();
       expect(screen.queryByPlaceholderText(/AIza/i)).not.toBeInTheDocument();
     }
   });
 
-  it('passes Clip Range (startSec/endSec) and usePolyphonicSeparation toggle to onTranscribeFile', () => {
-    const onTranscribeFile = vi.fn();
-    render(
-      <AddSongModal
-        isOpen
-        onClose={vi.fn()}
-        onTranscribeFile={onTranscribeFile}
-      />,
-    );
-
-    const fileInput = screen.getByLabelText('Choose audio file');
-    const file = new File(['audio-bytes'], 'kesariya_chorus.wav', { type: 'audio/wav' });
-    fireEvent.change(fileInput, { target: { files: [file] } });
-
-    // Set clip range 15s to 45s
-    fireEvent.change(screen.getByLabelText('Clip start seconds'), { target: { value: '15' } });
-    fireEvent.change(screen.getByLabelText('Clip end seconds'), { target: { value: '45' } });
-
-    // Default separation mode is Full Mix (usePolyphonicSeparation: true); switch to Solo Vocal / Clean Flute
-    const soloBtn = screen.getByRole('button', { name: /Solo Vocal \/ Clean Flute/i });
-    fireEvent.click(soloBtn);
-    expect(soloBtn).toHaveAttribute('aria-pressed', 'true');
-
-    fireEvent.click(screen.getByRole('button', { name: /Convert to Sargam/i }));
-
-    expect(onTranscribeFile).toHaveBeenCalledTimes(1);
-    expect(onTranscribeFile).toHaveBeenCalledWith(file, {
-      title: 'kesariya chorus',
-      artist: undefined,
-      difficulty: 'intermediate',
-      startSec: 15,
-      endSec: 45,
-      usePolyphonicSeparation: false,
-    });
-  });
-
-  it('validates that endSec must be greater than startSec', () => {
-    const onTranscribeFile = vi.fn();
-    render(
-      <AddSongModal
-        isOpen
-        onClose={vi.fn()}
-        onTranscribeFile={onTranscribeFile}
-      />,
-    );
-
-    const fileInput = screen.getByLabelText('Choose audio file');
-    const file = new File(['audio-bytes'], 'test.mp3', { type: 'audio/mpeg' });
-    fireEvent.change(fileInput, { target: { files: [file] } });
-
-    fireEvent.change(screen.getByLabelText('Clip start seconds'), { target: { value: '40' } });
-    fireEvent.change(screen.getByLabelText('Clip end seconds'), { target: { value: '20' } });
-    fireEvent.click(screen.getByRole('button', { name: /Convert to Sargam/i }));
-
-    expect(onTranscribeFile).not.toHaveBeenCalled();
-    expect(screen.getByRole('alert')).toHaveTextContent(/End time must be greater than start time/i);
-  });
-
-  it('shows YouTube embed preview, Capture Playing Tab Audio button on desktop, and Stop & Convert when capturing', () => {
-    const onCaptureTabAudio = vi.fn();
-    const onStopTabCapture = vi.fn();
-
+  it('shows friendly static-preview notice when aiBackendReady is false and hides it when true', () => {
     const { rerender } = render(
       <AddSongModal
         isOpen
-        initialTab="link"
         onClose={vi.fn()}
+        onGenerateFromSongOrLink={vi.fn()}
         onTranscribeFile={vi.fn()}
-        onCaptureTabAudio={onCaptureTabAudio}
-        onStopTabCapture={onStopTabCapture}
-        tabCaptureSupported
+        aiBackendReady={false}
       />,
     );
 
-    const linkInput = screen.getByPlaceholderText(/Paste https:\/\/youtu\.be/i);
-    fireEvent.change(linkInput, { target: { value: 'https://youtu.be/dQw4w9WgXcQ' } });
+    const note = screen.getByTestId('ai-backend-static-note');
+    expect(note).toHaveTextContent(/Vercel/i);
+    expect(note).toHaveTextContent(/Upload Audio & Hum work right now/i);
+
+    rerender(
+      <AddSongModal
+        isOpen
+        onClose={vi.fn()}
+        onGenerateFromSongOrLink={vi.fn()}
+        onTranscribeFile={vi.fn()}
+        aiBackendReady
+      />,
+    );
+
+    expect(screen.queryByTestId('ai-backend-static-note')).not.toBeInTheDocument();
+  });
+
+  it('shows YouTube embed preview and submits Song Name or Link via onGenerateFromSongOrLink', () => {
+    const onGenerateFromSongOrLink = vi.fn();
+
+    render(
+      <AddSongModal
+        isOpen
+        onClose={vi.fn()}
+        onGenerateFromSongOrLink={onGenerateFromSongOrLink}
+        onTranscribeFile={vi.fn()}
+      />,
+    );
+
+    const input = screen.getByPlaceholderText(/The Mountain by Gorillaz/i);
+    fireEvent.change(input, { target: { value: 'https://youtu.be/dQw4w9WgXcQ' } });
 
     expect(screen.getByTestId('detected-platform-chip')).toHaveTextContent('YouTube');
     const previewWrap = screen.getByTestId('modal-embed-preview');
     const iframe = previewWrap.querySelector('iframe');
     expect(iframe).toHaveAttribute('src', 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ');
 
-    fireEvent.change(screen.getByPlaceholderText(/e\.g\. Kesariya Flute Cover/i), {
-      target: { value: 'My YouTube Song' },
-    });
+    fireEvent.click(screen.getByRole('button', { name: 'Pro' }));
+    fireEvent.click(screen.getByRole('button', { name: /Get Sargam Sheet/i }));
 
-    const captureBtn = screen.getByRole('button', { name: /Capture Playing Tab Audio/i });
-    fireEvent.click(captureBtn);
-
-    expect(onCaptureTabAudio).toHaveBeenCalledWith({
-      title: 'My YouTube Song',
-      difficulty: 'intermediate',
-      embedUrl: 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ',
-      sourceUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
-      sourcePlatform: 'youtube',
-    });
-
-    // When isCapturingTab is true, show live timer and Stop & Convert button
-    rerender(
-      <AddSongModal
-        isOpen
-        initialTab="link"
-        onClose={vi.fn()}
-        onTranscribeFile={vi.fn()}
-        onCaptureTabAudio={onCaptureTabAudio}
-        onStopTabCapture={onStopTabCapture}
-        tabCaptureSupported
-        isCapturingTab
-      />,
+    expect(onGenerateFromSongOrLink).toHaveBeenCalledTimes(1);
+    expect(onGenerateFromSongOrLink).toHaveBeenCalledWith(
+      'https://youtu.be/dQw4w9WgXcQ',
+      'pro',
     );
-
-    expect(screen.getByTestId('tab-capture-timer')).toHaveTextContent('00:00');
-    fireEvent.click(screen.getByRole('button', { name: /Stop & Convert/i }));
-    expect(onStopTabCapture).toHaveBeenCalledTimes(1);
   });
 
-  it('shows mobile fallback hint when tabCaptureSupported is false', () => {
-    render(
-      <AddSongModal
-        isOpen
-        initialTab="link"
-        onClose={vi.fn()}
-        onTranscribeFile={vi.fn()}
-        tabCaptureSupported={false}
-      />,
-    );
-
-    expect(screen.queryByRole('button', { name: /Capture Playing Tab Audio/i })).not.toBeInTheDocument();
-    expect(screen.getByTestId('tab-capture-unsupported')).toHaveTextContent(/Upload Audio/i);
-    expect(screen.getByTestId('tab-capture-unsupported')).toHaveTextContent(/Hum \/ Record/i);
-  });
-
-  it('shows Fetch & Analyze URL button for direct .mp3 links and calls onTranscribeUrl', () => {
+  it('routes direct .mp3 URLs to onTranscribeUrl when clicking Get Sargam Sheet', () => {
+    const onGenerateFromSongOrLink = vi.fn();
     const onTranscribeUrl = vi.fn();
 
     render(
       <AddSongModal
         isOpen
-        initialTab="link"
         onClose={vi.fn()}
+        onGenerateFromSongOrLink={onGenerateFromSongOrLink}
         onTranscribeFile={vi.fn()}
         onTranscribeUrl={onTranscribeUrl}
-        tabCaptureSupported
       />,
     );
 
-    const linkInput = screen.getByPlaceholderText(/Paste https:\/\/youtu\.be/i);
-    fireEvent.change(linkInput, {
+    const input = screen.getByPlaceholderText(/The Mountain by Gorillaz/i);
+    fireEvent.change(input, {
       target: { value: 'https://example.com/audio/flute_melody.mp3' },
     });
 
     expect(screen.getByTestId('detected-platform-chip')).toHaveTextContent('Direct Audio URL');
-    const fetchBtn = screen.getByRole('button', { name: /Fetch & Analyze URL/i });
-    fireEvent.click(fetchBtn);
+    fireEvent.click(screen.getByRole('button', { name: /Get Sargam Sheet/i }));
 
     expect(onTranscribeUrl).toHaveBeenCalledWith('https://example.com/audio/flute_melody.mp3', {
-      title: undefined,
       difficulty: 'intermediate',
+    });
+    expect(onGenerateFromSongOrLink).not.toHaveBeenCalled();
+  });
+
+  it('uploads full-length audio with title/artist/difficulty and displays Hum or Sing recorder on Tab 2', () => {
+    const onTranscribeFile = vi.fn();
+    render(
+      <AddSongModal
+        isOpen
+        initialTab="audio"
+        onClose={vi.fn()}
+        onTranscribeFile={onTranscribeFile}
+      />,
+    );
+
+    expect(screen.getByText(/Hum or Sing a Melody/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Hum or Sing/i })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Clip start seconds')).not.toBeInTheDocument();
+
+    const fileInput = screen.getByLabelText('Choose audio file');
+    const file = new File(['audio-bytes'], 'the_mountain.mp3', { type: 'audio/mpeg' });
+    fireEvent.change(fileInput, { target: { files: [file] } });
+
+    fireEvent.change(screen.getByPlaceholderText(/e\.g\. Arijit Singh/i), {
+      target: { value: 'Gorillaz' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Beginner' }));
+    fireEvent.click(screen.getByRole('button', { name: /Convert to Sargam/i }));
+
+    expect(onTranscribeFile).toHaveBeenCalledTimes(1);
+    expect(onTranscribeFile).toHaveBeenCalledWith(file, {
+      title: 'the mountain',
+      artist: 'Gorillaz',
+      difficulty: 'beginner',
     });
   });
 });

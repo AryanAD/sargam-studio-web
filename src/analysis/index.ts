@@ -1,12 +1,18 @@
 export * from './types';
 export { transcribeAudioBuffer, transcribeAudioFile } from './audioTranscriber';
 export { parseSongLink } from './linkParser';
-export {
-  captureTabAudioToFile,
-  isTabAudioCaptureSupported,
-  type TabCaptureOptions,
-} from './tabCapture';
 export { fetchDirectAudioAsFile } from './directAudioFetch';
+export {
+  checkAiBackendHealth,
+  getApiBaseUrl,
+  prepareAudioForApiUpload,
+  requestSargamFromAudio,
+  requestSargamFromSongOrLink,
+  type AiBackendHealth,
+  type AudioApiOptions,
+  type PreparedAudioUpload,
+  type SongOrLinkRequest,
+} from './apiClient';
 export {
   SALIENCE_BINS_PER_SEMITONE,
   SALIENCE_MAX_MIDI,

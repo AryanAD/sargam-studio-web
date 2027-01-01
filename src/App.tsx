@@ -10,6 +10,7 @@ import {
   midiToWestern,
   resolveSectionNotes,
   type BansuriFingeringMode,
+  type DifficultyLevel,
   type FluteProfile,
   type InstrumentKind,
   type NotationMode,
@@ -28,10 +29,10 @@ import {
   type PlaybackState,
 } from './audio';
 import {
-  captureTabAudioToFile,
+  checkAiBackendHealth,
   fetchDirectAudioAsFile,
-  isTabAudioCaptureSupported,
-  transcribeAudioFile,
+  requestSargamFromAudio,
+  requestSargamFromSongOrLink,
 } from './analysis';
 import {
   deleteSong,
@@ -54,7 +55,6 @@ import {
   SectionBar,
   SourceEmbedBar,
   type SongPickerItem,
-  type TabCaptureMeta,
   type TranscribeMeta,
   type TranscribeUrlMeta,
 } from './components';
@@ -122,12 +122,11 @@ export function App() {
   // Add Song Modal state
   const [isAddSongOpen, setIsAddSongOpen] = useState<boolean>(false);
   const [isAddingSong, setIsAddingSong] = useState<boolean>(false);
-  const [isCapturingTab, setIsCapturingTab] = useState<boolean>(false);
+  const [aiBackendReady, setAiBackendReady] = useState<boolean>(true);
   const [addSongProgress, setAddSongProgress] = useState<number>(0);
   const [addSongStage, setAddSongStage] = useState<string>('');
   const [addSongError, setAddSongError] = useState<string | null>(null);
   const [isLoadingSamples, setIsLoadingSamples] = useState<boolean>(false);
-  const tabCaptureSupported = useMemo(() => isTabAudioCaptureSupported(), []);
 
   // Mic Tuner & Flute Detector Modal state
   const [isTunerOpen, setIsTunerOpen] = useState<boolean>(false);
@@ -145,9 +144,6 @@ export function App() {
 
   const playerRef = useRef<BansuriPlayerAPI | null>(null);
   const samplesUnsubRef = useRef<(() => void) | null>(null);
-  const tabCaptureAbortRef = useRef<AbortController | null>(null);
-  const tabCaptureStopRef = useRef<(() => void) | null>(null);
-  const tabCaptureCancelledRef = useRef<boolean>(false);
   const micTunerRef = useRef<MicTunerAPI | null>(null);
   const micReadingsRef = useRef<MicPitchReading[]>([]);
   const exportStatusTimerRef = useRef<number | null>(null);
@@ -180,7 +176,7 @@ export function App() {
     return playerRef.current;
   }, []);
 
-  // Load saved songs from IndexedDB / localStorage on mount
+  // Load saved songs from IndexedDB / localStorage on mount & check AI backend health
   useEffect(() => {
     let active = true;
     void listSavedSongs()
@@ -192,18 +188,25 @@ export function App() {
       .catch(() => {
         // Ignore storage read failures; built-in demo songs remain available
       });
+    void checkAiBackendHealth()
+      .then((health) => {
+        if (active) {
+          setAiBackendReady(health.aiReady);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setAiBackendReady(false);
+        }
+      });
     return () => {
       active = false;
     };
   }, []);
 
-  // Cleanup audio player, mic tuner, tab capture, and timers on unmount
+  // Cleanup audio player, mic tuner, and timers on unmount
   useEffect(() => {
     return () => {
-      tabCaptureCancelledRef.current = true;
-      tabCaptureAbortRef.current?.abort();
-      tabCaptureAbortRef.current = null;
-      tabCaptureStopRef.current = null;
       micTunerRef.current?.stop();
       micTunerRef.current = null;
       samplesUnsubRef.current?.();
@@ -533,41 +536,52 @@ export function App() {
     setIsAddSongOpen(true);
   }, []);
 
-  const handleStopTabCapture = useCallback(() => {
-    tabCaptureStopRef.current?.();
-  }, []);
-
   const handleCloseAddSong = useCallback(() => {
-    if (isCapturingTab) {
-      tabCaptureCancelledRef.current = true;
-      tabCaptureAbortRef.current?.abort();
-      tabCaptureAbortRef.current = null;
-      tabCaptureStopRef.current = null;
-      setIsCapturingTab(false);
-      setIsAddingSong(false);
-      setIsAddSongOpen(false);
-      setAddSongError(null);
-      return;
-    }
     if (isAddingSong) return;
     setIsAddSongOpen(false);
     setAddSongError(null);
-  }, [isAddingSong, isCapturingTab]);
+  }, [isAddingSong]);
+
+  const handleGenerateFromSongOrLink = useCallback(
+    async (input: string, difficulty: DifficultyLevel) => {
+      setIsAddingSong(true);
+      setAddSongError(null);
+      setAddSongProgress(25);
+      setAddSongStage('Generating Sargam sheet…');
+      try {
+        const generated = await requestSargamFromSongOrLink({
+          input,
+          difficulty,
+          fluteName: fluteProfile.name,
+        });
+        setAddSongProgress(95);
+        setAddSongStage('Saving song…');
+        await persistAndSelectSong(generated);
+      } catch (err) {
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Could not generate a Sargam sheet for that song.';
+        setAddSongError(message);
+      } finally {
+        setIsAddingSong(false);
+      }
+    },
+    [fluteProfile.name, persistAndSelectSong],
+  );
 
   const handleTranscribeFile = useCallback(
     async (file: File, meta: TranscribeMeta) => {
       setIsAddingSong(true);
       setAddSongError(null);
       setAddSongProgress(5);
-      setAddSongStage('Decoding audio…');
+      setAddSongStage('Preparing audio…');
       try {
-        const transcribed = await transcribeAudioFile(file, {
+        const transcribed = await requestSargamFromAudio(file, {
           difficulty: meta.difficulty,
           title: meta.title,
           artist: meta.artist,
-          startSec: meta.startSec,
-          endSec: meta.endSec,
-          usePolyphonicSeparation: meta.usePolyphonicSeparation,
+          fluteName: fluteProfile.name,
           onProgress: (progress, stage) => {
             const pct =
               progress <= 1 ? Math.round(progress * 100) : Math.round(progress);
@@ -584,82 +598,7 @@ export function App() {
         setIsAddingSong(false);
       }
     },
-    [persistAndSelectSong],
-  );
-
-  const handleCaptureTabAudio = useCallback(
-    async (meta: TabCaptureMeta) => {
-      setIsAddingSong(true);
-      setIsCapturingTab(true);
-      setAddSongError(null);
-      setAddSongProgress(5);
-      setAddSongStage('Select the playing browser tab with audio shared…');
-
-      const controller = new AbortController();
-      tabCaptureAbortRef.current = controller;
-      tabCaptureStopRef.current = null;
-      tabCaptureCancelledRef.current = false;
-
-      try {
-        const capturedFile = await captureTabAudioToFile({
-          maxDurationSec: 60,
-          signal: controller.signal,
-          onReady: (stopFn) => {
-            tabCaptureStopRef.current = stopFn;
-            setAddSongStage('Recording tab audio…');
-          },
-          onProgress: (elapsedSec, maxSec) => {
-            const pct = Math.min(45, Math.round((elapsedSec / maxSec) * 45));
-            setAddSongProgress(pct);
-            setAddSongStage(
-              `Recording tab audio (${Math.round(elapsedSec)}s / ${maxSec}s)…`,
-            );
-          },
-        });
-
-        setIsCapturingTab(false);
-        tabCaptureAbortRef.current = null;
-        tabCaptureStopRef.current = null;
-
-        if (tabCaptureCancelledRef.current) {
-          return;
-        }
-
-        setAddSongProgress(50);
-        setAddSongStage('Analyzing captured tab audio…');
-
-        const transcribed = await transcribeAudioFile(capturedFile, {
-          difficulty: meta.difficulty,
-          title: meta.title,
-          usePolyphonicSeparation: true,
-          sourceUrl: meta.sourceUrl,
-          sourcePlatform: meta.sourcePlatform,
-          embedUrl: meta.embedUrl,
-          onProgress: (progress, stage) => {
-            const normalized = progress <= 1 ? progress : progress / 100;
-            const pct = Math.round(50 + Math.max(0, Math.min(1, normalized)) * 50);
-            setAddSongProgress(Math.max(50, Math.min(100, pct)));
-            setAddSongStage(stage);
-          },
-        });
-
-        await persistAndSelectSong(transcribed);
-      } catch (err) {
-        if (!tabCaptureCancelledRef.current) {
-          const message =
-            err instanceof Error
-              ? err.message
-              : 'Failed to capture and transcribe tab audio.';
-          setAddSongError(message);
-        }
-      } finally {
-        tabCaptureAbortRef.current = null;
-        tabCaptureStopRef.current = null;
-        setIsCapturingTab(false);
-        setIsAddingSong(false);
-      }
-    },
-    [persistAndSelectSong],
+    [fluteProfile.name, persistAndSelectSong],
   );
 
   const handleTranscribeUrl = useCallback(
@@ -672,10 +611,10 @@ export function App() {
         const remoteFile = await fetchDirectAudioAsFile(url);
         setAddSongProgress(25);
         setAddSongStage('Analyzing audio…');
-        const transcribed = await transcribeAudioFile(remoteFile, {
+        const transcribed = await requestSargamFromAudio(remoteFile, {
           difficulty: meta.difficulty,
           title: meta.title,
-          usePolyphonicSeparation: true,
+          fluteName: fluteProfile.name,
           sourceUrl: url,
           sourcePlatform: 'audio_url',
           onProgress: (progress, stage) => {
@@ -696,7 +635,7 @@ export function App() {
         setIsAddingSong(false);
       }
     },
-    [persistAndSelectSong],
+    [fluteProfile.name, persistAndSelectSong],
   );
 
   const handleImportJson = useCallback(
@@ -1000,13 +939,11 @@ export function App() {
       <AddSongModal
         isOpen={isAddSongOpen}
         onClose={handleCloseAddSong}
+        onGenerateFromSongOrLink={handleGenerateFromSongOrLink}
         onTranscribeFile={handleTranscribeFile}
-        onCaptureTabAudio={handleCaptureTabAudio}
-        onStopTabCapture={handleStopTabCapture}
-        isCapturingTab={isCapturingTab}
-        tabCaptureSupported={tabCaptureSupported}
         onTranscribeUrl={handleTranscribeUrl}
         onImportJson={handleImportJson}
+        aiBackendReady={aiBackendReady}
         isBusy={isAddingSong}
         progress={addSongProgress}
         progressStage={addSongStage}

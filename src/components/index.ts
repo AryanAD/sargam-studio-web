@@ -35,7 +35,6 @@ export { AddSongModal } from './AddSongModal';
 export type {
   AddSongModalProps,
   AddSongTab,
-  TabCaptureMeta,
   TranscribeMeta,
   TranscribeUrlMeta,
 } from './AddSongModal';

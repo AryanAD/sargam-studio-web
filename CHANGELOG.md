@@ -7,10 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Planned (`v0.5.0`)
+### Planned (`v0.6.0`)
 - Inline Note Editor (swara/beat/ornament editing & phrase splitting)
 - A-B phrase looping & 4-beat count-in
 - Play-Along time-stretched original audio sync & Sitar voice
+
+## [0.5.0] - 2027-01-01
+
+### Added
+- **Hidden Vercel Serverless Gemini Proxy (`api/health.ts`, `api/transcribe.ts`, `api/_gemini.ts`, `api/_cors.ts`):** Deploy on Vercel Free Tier with a single server-side `GEMINI_API_KEY` (never exposed to browsers or end users), complete with CORS support (`aryanad.github.io`, `localhost`, `*.vercel.app`), per-IP rate limiting (15 requests/hour with HTTP 429 `Retry-After`), and strict `SongDocumentV2` normalization & validation.
+- **Server-Side YouTube & Spotify oEmbed Resolution (`api/_oembed.ts`):** Paste any YouTube or Spotify link (or type any song name) to resolve song metadata server-side with zero CORS issues and generate multi-section Sargam charts tailored to difficulty and flute scale.
+- **Full-Song Audio Upload with 8 kHz WAV Compression & 7-Min Offline DSP Fallback (`src/analysis/apiClient.ts`):** Uploads compressed `.mp3`/`.m4a`/`.ogg`/`.webm` (`<= 2.9 MB`) directly or automatically mixes & downsamples larger/uncompressed files to 8 kHz 16-bit mono PCM WAV (up to 190s) for AI listening, seamlessly falling back to the 7-minute (`420s`) offline browser DSP engine whenever the backend is unavailable.
+- **Simplified 2-Tab `AddSongModal`:** Replaced technical jargon and multi-tab clutter with two clean tabs (**Song Name or Link** and **Upload Audio or Hum**), live platform badges, sandboxed YouTube/Spotify preview iframe, difficulty pills, and a calm notice on static deployments without a backend.
+- **Expanded Automated Test Suite:** 100/100 passing Vitest + React Testing Library tests across `api/` serverless endpoints, `src/analysis/` client & DSP, musicology, real sampled audio, storage/PDF export, and UI workflows.
+
+### Removed
+- Removed the 1-minute desktop Browser Tab Audio Capture workaround (`src/analysis/tabCapture.ts`) and all related UI/App wiring.
 
 ## [0.4.0] - 2027-01-01
 
