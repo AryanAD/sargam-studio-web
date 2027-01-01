@@ -355,6 +355,81 @@ export function normalizeGeminiResponse(
   return validateSongDocument(doc);
 }
 
+interface GeminiCallSuccess {
+  ok: true;
+  text: string;
+}
+
+interface GeminiCallFailure {
+  ok: false;
+  status: number;
+  detail: string;
+}
+
+async function invokeGeminiGenerateContent(
+  parts: Array<Record<string, unknown>>,
+  apiKey: string,
+  model: string,
+): Promise<GeminiCallSuccess | GeminiCallFailure> {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const resp = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey,
+    },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts }],
+      generationConfig: {
+        responseMimeType: 'application/json',
+        temperature: 0.2,
+      },
+    }),
+  });
+
+  if (!resp.ok) {
+    let detail = '';
+    try {
+      const errBody = (await resp.json()) as { error?: { message?: string } };
+      if (typeof errBody?.error?.message === 'string' && errBody.error.message.trim()) {
+        detail = ` (${errBody.error.message.trim().slice(0, 160)})`;
+      }
+    } catch {
+      // Ignore non-JSON error body
+    }
+    return { ok: false, status: resp.status, detail };
+  }
+
+  const payload = (await resp.json()) as {
+    candidates?: Array<{
+      content?: { parts?: Array<{ text?: string }> };
+    }>;
+  };
+
+  const text = payload.candidates?.[0]?.content?.parts
+    ?.map((p) => (typeof p.text === 'string' ? p.text : ''))
+    .join('')
+    .trim();
+
+  if (!text) {
+    throw new Error('Gemini returned an empty response. Please try again.');
+  }
+
+  return { ok: true, text };
+}
+
+function throwGeminiHttpError(status: number, detail: string): never {
+  if (status === 429) {
+    throw new Error(`Gemini API quota reached. Please wait a minute and try again.${detail}`);
+  }
+  if (status === 401 || status === 403) {
+    throw new Error(
+      `Gemini API key was rejected by Google AI. Verify GEMINI_API_KEY on Vercel.${detail}`,
+    );
+  }
+  throw new Error(`Gemini API request failed with status ${status}.${detail}`);
+}
+
 export async function generateSargamWithGemini(
   params: GeminiTranscribeParams,
   apiKey: string,
@@ -365,6 +440,8 @@ export async function generateSargamWithGemini(
     : 'Target instrument: Hindustani Bansuri.';
 
   const parts: Array<Record<string, unknown>> = [];
+  let fallbackTextPrompt: string | null = null;
+  let usedMetadataFallback = false;
 
   if (params.mode === 'song_or_link') {
     const isYouTubeClip = params.sourcePlatform === 'youtube' && Boolean(params.sourceUrl);
@@ -400,6 +477,17 @@ export async function generateSargamWithGemini(
         .join('\n\n');
 
       parts.push({ text: prompt });
+
+      fallbackTextPrompt = [
+        'You are an expert Hindustani classical & Bansuri musicologist.',
+        `Create a musically accurate Indian Sargam practice chart for the song: "${params.title}"${params.artist ? ` by ${params.artist}` : ''}, focusing specifically on the section around ${rangeText} (${clipLen} seconds).`,
+        `Break the arrangement into 1 to 3 consecutive sections labeled with timestamps in ${rangeText} (with numeric startSec/endSec), each containing 10 to 24 continuous playable notes matching the song's authentic melody.`,
+        fluteNote,
+        DIFFICULTY_GUIDANCE[params.difficulty],
+        SCHEMA_PROMPT,
+      ]
+        .filter(Boolean)
+        .join('\n\n');
     } else {
       const prompt = [
         'You are an expert Hindustani classical & Bansuri musicologist.',
@@ -442,65 +530,33 @@ export async function generateSargamWithGemini(
     });
   }
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-  const resp = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': apiKey,
-    },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts }],
-      generationConfig: {
-        responseMimeType: 'application/json',
-        temperature: 0.2,
-      },
-    }),
-  });
+  let result = await invokeGeminiGenerateContent(parts, apiKey, model);
 
-  if (!resp.ok) {
-    const status = resp.status;
-    let detail = '';
-    try {
-      const errBody = (await resp.json()) as { error?: { message?: string } };
-      if (typeof errBody?.error?.message === 'string' && errBody.error.message.trim()) {
-        detail = ` (${errBody.error.message.trim().slice(0, 160)})`;
-      }
-    } catch {
-      // Ignore non-JSON error body
+  if (!result.ok && fallbackTextPrompt) {
+    const { status } = result as GeminiCallFailure;
+    if (status === 400 || status === 403 || status === 404) {
+      usedMetadataFallback = true;
+      result = await invokeGeminiGenerateContent([{ text: fallbackTextPrompt }], apiKey, model);
     }
-    if (status === 429) {
-      throw new Error(`Gemini API quota reached. Please wait a minute and try again.${detail}`);
-    }
-    if (status === 401 || status === 403) {
-      throw new Error(
-        `Gemini API key was rejected by Google AI. Verify GEMINI_API_KEY on Vercel.${detail}`,
-      );
-    }
-    throw new Error(`Gemini API request failed with status ${status}.${detail}`);
   }
 
-  const payload = (await resp.json()) as {
-    candidates?: Array<{
-      content?: { parts?: Array<{ text?: string }> };
-    }>;
-  };
-
-  const text = payload.candidates?.[0]?.content?.parts
-    ?.map((p) => (typeof p.text === 'string' ? p.text : ''))
-    .join('')
-    .trim();
-
-  if (!text) {
-    throw new Error('Gemini returned an empty response. Please try again.');
+  if (!result.ok) {
+    const { status, detail } = result as GeminiCallFailure;
+    throwGeminiHttpError(status, detail);
   }
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(stripJsonFences(text));
+    parsed = JSON.parse(stripJsonFences(result.text));
   } catch {
     throw new Error('Gemini returned malformed JSON. Please try again.');
   }
 
-  return normalizeGeminiResponse(parsed, params);
+  const doc = normalizeGeminiResponse(parsed, params);
+  if (usedMetadataFallback && doc.sections[0]) {
+    const note =
+      'Direct YouTube audio was restricted on this track, so notes were arranged from song metadata (try a standard public YouTube video or Upload Audio for direct audio listening).';
+    doc.sections[0].tip = doc.sections[0].tip ? `${doc.sections[0].tip} · ${note}` : note;
+  }
+  return doc;
 }

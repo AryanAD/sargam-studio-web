@@ -388,6 +388,11 @@ export function YouTubeSectionPicker({
             )}
           </button>
         </div>
+
+        <p className="clip-range-hint">
+          Works best with standard public YouTube videos (some YouTube Music Art Tracks restrict
+          direct audio access and fall back to song metadata).
+        </p>
       </div>
     </div>
   );

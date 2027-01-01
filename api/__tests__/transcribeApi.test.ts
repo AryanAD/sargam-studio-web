@@ -489,6 +489,74 @@ describe('POST /api/transcribe', () => {
     );
     expect(m2.statusCode).toBe(400);
   });
+
+  it('automatically falls back to text metadata arrangement when YouTube Music returns 403 PERMISSION_DENIED on fileData', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ title: 'The Mountain', author_name: 'Gorillaz - Topic' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ error: { message: 'The caller does not have permission' } }),
+          { status: 403, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(makeGeminiHttpResponse(SAMPLE_GEMINI_PAYLOAD));
+
+    const mock = createMockResponse();
+    await transcribeHandler(
+      {
+        method: 'POST',
+        headers: { 'x-forwarded-for': '203.0.113.77' },
+        body: {
+          mode: 'song_or_link',
+          input: 'https://music.youtube.com/watch?v=RestrictedArt1',
+          difficulty: 'beginner',
+          startSec: 15,
+          endSec: 55,
+        },
+      },
+      mock.res,
+    );
+
+    expect(mock.statusCode).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    const doc = validateSongDocument(mock.jsonBody);
+    expect(doc.embedUrl).toBe(
+      'https://www.youtube-nocookie.com/embed/RestrictedArt1?start=15&end=55',
+    );
+    expect(doc.sections[0].tip).toMatch(/restricted on this track/i);
+  });
+
+  it('still surfaces API key rejection error when text-only call itself fails with 403', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ error: { message: 'API key not valid' } }),
+        { status: 403, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const mock = createMockResponse();
+    await transcribeHandler(
+      {
+        method: 'POST',
+        headers: { 'x-forwarded-for': '203.0.113.78' },
+        body: {
+          mode: 'song_or_link',
+          input: 'Kesariya',
+          difficulty: 'beginner',
+        },
+      },
+      mock.res,
+    );
+
+    expect(mock.statusCode).toBe(502);
+    expect(JSON.stringify(mock.jsonBody)).toMatch(/GEMINI_API_KEY/i);
+  });
 });
 
 describe('Vercel Node ESM import hygiene', () => {
