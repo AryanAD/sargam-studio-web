@@ -68,12 +68,12 @@ export async function fetchDirectAudioAsFile(urlString: string): Promise<File> {
     );
   }
 
-  const blob = await response.blob();
-  if (blob.size === 0) {
+  const buffer = await response.arrayBuffer();
+  if (buffer.byteLength === 0) {
     throw new Error('The remote audio file is empty.');
   }
 
   const filename = inferFilenameFromUrl(parsed);
   const mimeType = inferMimeType(response.headers.get('content-type'), filename);
-  return new File([blob], filename, { type: mimeType });
+  return new File([buffer], filename, { type: mimeType });
 }
