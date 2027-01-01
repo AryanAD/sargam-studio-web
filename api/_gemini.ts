@@ -135,6 +135,10 @@ export function getGeminiModel(): string {
   return process.env.GEMINI_MODEL?.trim() || 'gemini-helium';
 }
 
+export function isGoogleSearchEnabled(): boolean {
+  return process.env.GEMINI_ENABLE_SEARCH?.trim().toLowerCase() === 'true';
+}
+
 export function getModelFallbackChain(primaryModel = getGeminiModel()): string[] {
   const seen = new Set<string>();
   const chain: string[] = [];
@@ -483,7 +487,11 @@ async function invokeWithFallbacks(
       useGoogleSearch,
     });
 
-    if (!res.ok && useGoogleSearch && (res as GeminiCallFailure).status === 400) {
+    if (
+      !res.ok &&
+      useGoogleSearch &&
+      ((res as GeminiCallFailure).status === 400 || (res as GeminiCallFailure).status === 429)
+    ) {
       res = await invokeGeminiGenerateContent(parts, apiKey, candidateModel, {
         useGoogleSearch: false,
       });
@@ -543,7 +551,10 @@ export async function generateSargamWithGemini(
   let hasYouTubeFileData = false;
 
   if (params.mode === 'song_or_link') {
-    useGoogleSearch = true;
+    useGoogleSearch = isGoogleSearchEnabled();
+    const searchInstruction = useGoogleSearch
+      ? `FIRST, use Google Search to look up real, existing bansuri/flute Sargam notes, harmonium/piano Sargam notations, Western melody notes (C D E F G A B), or sheet music for "${params.title}"${params.artist ? ` by ${params.artist}` : ''}.`
+      : '';
     const isYouTubeClip = params.sourcePlatform === 'youtube' && Boolean(params.sourceUrl);
     if (isYouTubeClip && params.sourceUrl) {
       hasYouTubeFileData = true;
@@ -565,9 +576,9 @@ export async function generateSargamWithGemini(
 
       const prompt = [
         'You are an expert Hindustani classical & Bansuri musicologist and audio transcriber.',
-        `FIRST, use Google Search to look up real, existing bansuri/flute Sargam notes, harmonium/piano Sargam notations, Western melody notes (C D E F G A B), or sheet music for "${params.title}"${params.artist ? ` by ${params.artist}` : ''}.`,
-        `ALSO listen directly to the attached YouTube clip from ${formatMmSs(clipStart)} to ${formatMmSs(clipEnd)} (${clipLen} seconds) and align the real melody notes to ONLY the foreground vocal, flute, or lead instrumental melody heard inside ${rangeText}.`,
-        'If verified Sargam or Western melody notes are found via Google Search, faithfully preserve and convert those real notes into exact swaraKey values relative to the tonic Sa — NEVER invent random filler notes.',
+        searchInstruction,
+        `LISTEN DIRECTLY to the attached YouTube clip of "${params.title}"${params.artist ? ` by ${params.artist}` : ''} from ${formatMmSs(clipStart)} to ${formatMmSs(clipEnd)} (${clipLen} seconds) and transcribe ONLY the foreground vocal, flute, or lead instrumental melody heard inside ${rangeText}.`,
+        'Faithfully preserve the real melody notes into exact swaraKey values relative to the tonic Sa — NEVER invent random filler notes.',
         `Break this ${clipLen}-second clip into 1 to 3 consecutive timestamped phrase sections (e.g., "1. ${formatMmSs(clipStart)}–..." covering ~10–25 seconds each) with numeric startSec and endSec matching the exact video timestamps.`,
         'Every section MUST contain a complete, continuous, recognizable melodic phrase of 10 to 28 notes matching the real rhythm and pitch contour — NEVER output tiny 2–4 note fragments.',
         `Keep the clean song title "${params.title}".`,
@@ -582,9 +593,9 @@ export async function generateSargamWithGemini(
 
       fallbackTextPrompt = [
         'You are an expert Hindustani classical & Bansuri musicologist.',
-        `FIRST, use Google Search to look up real, existing bansuri/flute Sargam notes, harmonium/piano Sargam notations, Western melody notes (C D E F G A B), or sheet music for "${params.title}"${params.artist ? ` by ${params.artist}` : ''}.`,
+        searchInstruction,
         `Create a musically accurate Indian Sargam practice chart for "${params.title}"${params.artist ? ` by ${params.artist}` : ''}, focusing specifically on the iconic motif / section around ${rangeText} (${clipLen} seconds).`,
-        'Faithfully preserve and convert the real melody notes found via Google Search into exact swaraKey tokens relative to the song tonic Sa — NEVER invent random filler notes.',
+        'Faithfully preserve the song\'s real melody notes as exact swaraKey tokens relative to the song tonic Sa — NEVER invent random filler notes.',
         `Break the arrangement into 1 to 3 consecutive sections labeled with timestamps in ${rangeText} (with numeric startSec/endSec), each containing 10 to 24 continuous playable notes matching the song's authentic melody.`,
         fluteNote,
         DIFFICULTY_GUIDANCE[params.difficulty],
@@ -595,10 +606,10 @@ export async function generateSargamWithGemini(
     } else {
       const prompt = [
         'You are an expert Hindustani classical & Bansuri musicologist.',
-        `FIRST, use Google Search to look up real, existing bansuri/flute Sargam notes, harmonium/piano Sargam notations, Western melody notes (C D E F G A B), or sheet music for "${params.title}"${params.artist ? ` by ${params.artist}` : ''}.`,
+        searchInstruction,
         `Create a complete, musically accurate multi-section Indian Sargam practice chart for "${params.title}"${params.artist ? ` by ${params.artist}` : ''}.`,
         params.sourceUrl ? `Reference link: ${params.sourceUrl}` : '',
-        'Faithfully preserve and convert real melody notes found via Google Search into exact swaraKey tokens relative to the song tonic Sa — NEVER invent random filler notes.',
+        'Faithfully preserve the song\'s real, iconic melody notes as exact swaraKey tokens relative to the song tonic Sa — NEVER invent random filler notes.',
         'Include 2 to 4 clearly labeled recognizable sections (e.g. Main Hook / Intro, Verse / Sthayi, Chorus / Antara), each with 10 to 24 continuous playable notes.',
         fluteNote,
         DIFFICULTY_GUIDANCE[params.difficulty],
@@ -652,7 +663,7 @@ export async function generateSargamWithGemini(
         [{ text: fallbackTextPrompt }],
         apiKey,
         models,
-        true,
+        useGoogleSearch,
         true,
       );
     }

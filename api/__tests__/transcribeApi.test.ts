@@ -259,16 +259,20 @@ describe('Gemini response normalization (_gemini)', () => {
 
 describe('POST /api/transcribe', () => {
   const originalKey = process.env.GEMINI_API_KEY;
+  const originalSearch = process.env.GEMINI_ENABLE_SEARCH;
 
   beforeEach(() => {
     resetRateLimiter();
     process.env.GEMINI_API_KEY = 'secret-test-key';
+    delete process.env.GEMINI_ENABLE_SEARCH;
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
     if (originalKey === undefined) delete process.env.GEMINI_API_KEY;
     else process.env.GEMINI_API_KEY = originalKey;
+    if (originalSearch === undefined) delete process.env.GEMINI_ENABLE_SEARCH;
+    else process.env.GEMINI_ENABLE_SEARCH = originalSearch;
   });
 
   it('returns HTTP 503 with friendly setup hint when GEMINI_API_KEY is missing', async () => {
@@ -558,8 +562,39 @@ describe('POST /api/transcribe', () => {
     expect(JSON.stringify(mock.jsonBody)).toMatch(/GEMINI_API_KEY/i);
   });
 
-  it('enables Google Search grounding on song_or_link, extracts prose-wrapped JSON, and annotates tip', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+  it('uses gemini-helium with JSON mode by default on free keys and enables Google Search when GEMINI_ENABLE_SEARCH=true', async () => {
+    // Default (free tier): no tools, JSON mimeType
+    const fetchSpy1 = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(makeGeminiHttpResponse(SAMPLE_GEMINI_PAYLOAD));
+
+    const mock1 = createMockResponse();
+    await transcribeHandler(
+      {
+        method: 'POST',
+        headers: { 'x-forwarded-for': '203.0.113.79' },
+        body: {
+          mode: 'song_or_link',
+          input: 'The Mountain by Gorillaz',
+          difficulty: 'beginner',
+        },
+      },
+      mock1.res,
+    );
+    expect(mock1.statusCode).toBe(200);
+    const [url1, init1] = fetchSpy1.mock.calls[0];
+    expect(String(url1)).toContain('/models/gemini-helium:generateContent');
+    const req1 = JSON.parse(String(init1?.body)) as {
+      tools?: unknown;
+      generationConfig?: { responseMimeType?: string };
+    };
+    expect(req1.tools).toBeUndefined();
+    expect(req1.generationConfig?.responseMimeType).toBe('application/json');
+
+    // Opt-in Google Search grounding
+    vi.restoreAllMocks();
+    process.env.GEMINI_ENABLE_SEARCH = 'true';
+    const fetchSpy2 = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(
         JSON.stringify({
           candidates: [
@@ -581,31 +616,30 @@ describe('POST /api/transcribe', () => {
       ),
     );
 
-    const mock = createMockResponse();
+    const mock2 = createMockResponse();
     await transcribeHandler(
       {
         method: 'POST',
-        headers: { 'x-forwarded-for': '203.0.113.79' },
+        headers: { 'x-forwarded-for': '203.0.113.82' },
         body: {
           mode: 'song_or_link',
           input: 'The Mountain by Gorillaz',
           difficulty: 'beginner',
         },
       },
-      mock.res,
+      mock2.res,
     );
 
-    expect(mock.statusCode).toBe(200);
-    const [url, init] = fetchSpy.mock.calls[0];
-    expect(String(url)).toContain('/models/gemini-helium:generateContent');
-    const parsedReq = JSON.parse(String(init?.body)) as {
+    expect(mock2.statusCode).toBe(200);
+    const [, init2] = fetchSpy2.mock.calls[0];
+    const parsedReq = JSON.parse(String(init2?.body)) as {
       tools?: Array<{ googleSearch?: Record<string, never> }>;
       generationConfig?: { responseMimeType?: string };
     };
     expect(parsedReq.tools).toEqual([{ googleSearch: {} }]);
     expect(parsedReq.generationConfig?.responseMimeType).toBeUndefined();
 
-    const doc = validateSongDocument(mock.jsonBody);
+    const doc = validateSongDocument(mock2.jsonBody);
     expect(doc.sections[0].tip).toMatch(/Google Search/i);
     expect(doc.sections[0].tip).toMatch(/gemini-helium/i);
   });
@@ -645,13 +679,14 @@ describe('POST /api/transcribe', () => {
     expect(doc.sections[0].tip).toMatch(/gemini-3\.5-flash-lite/i);
   });
 
-  it('retries without Google Search tools if a model rejects tools with HTTP 400', async () => {
+  it('retries without Google Search tools if Google Search returns HTTP 400 or 429', async () => {
+    process.env.GEMINI_ENABLE_SEARCH = 'true';
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(
         new Response(
-          JSON.stringify({ error: { message: 'googleSearch tool unsupported' } }),
-          { status: 400, headers: { 'Content-Type': 'application/json' } },
+          JSON.stringify({ error: { message: 'Search grounding quota exceeded' } }),
+          { status: 429, headers: { 'Content-Type': 'application/json' } },
         ),
       )
       .mockResolvedValueOnce(makeGeminiHttpResponse(SAMPLE_GEMINI_PAYLOAD));
