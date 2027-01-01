@@ -1,10 +1,13 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { validateSongDocument } from '../../src/music/validator';
-import { applyCors, resetRateLimiter, type ApiRequest, type ApiResponse } from '../_cors';
-import { normalizeGeminiResponse } from '../_gemini';
-import { resolveSongMetadata } from '../_oembed';
-import healthHandler from '../health';
-import transcribeHandler from '../transcribe';
+import { applyCors, resetRateLimiter, type ApiRequest, type ApiResponse } from '../_cors.js';
+import { normalizeGeminiResponse } from '../_gemini.js';
+import { resolveSongMetadata } from '../_oembed.js';
+import healthHandler from '../health.js';
+import transcribeHandler from '../transcribe.js';
 
 function createMockResponse() {
   const headers: Record<string, string> = {};
@@ -392,5 +395,28 @@ describe('POST /api/transcribe', () => {
     expect(blocked.statusCode).toBe(429);
     expect(Number(blocked.headers['retry-after'])).toBeGreaterThan(0);
     expect((blocked.jsonBody as { retryAfterSec: number }).retryAfterSec).toBeGreaterThan(0);
+  });
+});
+
+describe('Vercel Node ESM import hygiene', () => {
+  it('uses explicit .js extensions on all runtime relative imports in api/*.ts and never runtime-imports ../src/', () => {
+    const apiDir = dirname(dirname(fileURLToPath(import.meta.url)));
+    const tsFiles = readdirSync(apiDir).filter((f) => f.endsWith('.ts'));
+    expect(tsFiles.length).toBeGreaterThanOrEqual(5);
+
+    const runtimeImportRegex = /^import\s+(?!type\b)[\s\S]*?\bfrom\s+['"]([^'"]+)['"];?/gm;
+    for (const file of tsFiles) {
+      const content = readFileSync(join(apiDir, file), 'utf8');
+      let match: RegExpExecArray | null;
+      while ((match = runtimeImportRegex.exec(content)) !== null) {
+        const spec = match[1];
+        if (spec.startsWith('.')) {
+          expect(spec, `${file} must not runtime-import outside api/`).not.toMatch(/^\.\.\/src\//);
+          expect(spec, `${file} runtime import "${spec}" must end with .js for Node ESM`).toMatch(
+            /\.js$/,
+          );
+        }
+      }
+    }
   });
 });

@@ -1,4 +1,3 @@
-import { SWARA_KEYS, SWARA_SEMITONES, isSwaraKey, midiToFreq, semitonesToSwaraKey } from '../src/music/swaras';
 import type {
   DifficultyLevel,
   NoteEvent,
@@ -6,8 +5,15 @@ import type {
   SongSection,
   SwaraKey,
   TaalId,
-} from '../src/music/types';
-import { validateSongDocument } from '../src/music/validator';
+} from '../src/music/types.js';
+import {
+  SWARA_KEYS,
+  SWARA_SEMITONES,
+  isSwaraKey,
+  midiToFreq,
+  semitonesToSwaraKey,
+  validateSongDocument,
+} from './_sargam.js';
 
 export interface GeminiSongOrLinkParams {
   mode: 'song_or_link';
@@ -389,13 +395,24 @@ export async function generateSargamWithGemini(
 
   if (!resp.ok) {
     const status = resp.status;
+    let detail = '';
+    try {
+      const errBody = (await resp.json()) as { error?: { message?: string } };
+      if (typeof errBody?.error?.message === 'string' && errBody.error.message.trim()) {
+        detail = ` (${errBody.error.message.trim().slice(0, 160)})`;
+      }
+    } catch {
+      // Ignore non-JSON error body
+    }
     if (status === 429) {
-      throw new Error('Gemini API quota reached. Please wait a minute and try again.');
+      throw new Error(`Gemini API quota reached. Please wait a minute and try again.${detail}`);
     }
     if (status === 401 || status === 403) {
-      throw new Error('Gemini API key was rejected by Google AI. Verify GEMINI_API_KEY on Vercel.');
+      throw new Error(
+        `Gemini API key was rejected by Google AI. Verify GEMINI_API_KEY on Vercel.${detail}`,
+      );
     }
-    throw new Error(`Gemini API request failed with status ${status}.`);
+    throw new Error(`Gemini API request failed with status ${status}.${detail}`);
   }
 
   const payload = (await resp.json()) as {

@@ -1,5 +1,5 @@
-import { applyCors, type ApiRequest, type ApiResponse } from './_cors';
-import { getGeminiModel } from './_gemini';
+import { applyCors, type ApiRequest, type ApiResponse } from './_cors.js';
+import { getGeminiModel } from './_gemini.js';
 
 export default function handler(req: ApiRequest, res: ApiResponse): void {
   if (applyCors(req, res)) {

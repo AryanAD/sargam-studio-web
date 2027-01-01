@@ -1,7 +1,7 @@
-import type { DifficultyLevel } from '../src/music/types';
-import { applyCors, checkRateLimit, type ApiRequest, type ApiResponse } from './_cors';
-import { generateSargamWithGemini } from './_gemini';
-import { resolveSongMetadata } from './_oembed';
+import type { DifficultyLevel } from '../src/music/types.js';
+import { applyCors, checkRateLimit, type ApiRequest, type ApiResponse } from './_cors.js';
+import { generateSargamWithGemini } from './_gemini.js';
+import { resolveSongMetadata } from './_oembed.js';
 
 const MAX_BODY_BYTES = Math.floor(4.2 * 1024 * 1024); // 4.2 MB
 const VALID_DIFFICULTIES = new Set<DifficultyLevel>(['beginner', 'intermediate', 'pro']);
