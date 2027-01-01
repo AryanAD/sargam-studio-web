@@ -160,4 +160,41 @@ describe('createMicTuner', () => {
 
     vi.unstubAllGlobals();
   });
+
+  it('stops tracks and does not open AudioContext if stop() is called while getUserMedia is pending', async () => {
+    const trackStop = vi.fn();
+    const fakeStream = {
+      getTracks: () => [{ stop: trackStop }],
+    } as unknown as MediaStream;
+
+    let resolveStream!: (stream: MediaStream) => void;
+    const getUserMedia = vi.fn(
+      () =>
+        new Promise<MediaStream>((resolve) => {
+          resolveStream = resolve;
+        }),
+    );
+
+    Object.defineProperty(globalThis.navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia },
+    });
+
+    const audioCtxCtor = vi.fn();
+    vi.stubGlobal('AudioContext', audioCtxCtor);
+
+    const tuner = createMicTuner();
+    const startPromise = tuner.start(vi.fn());
+
+    // User closes modal / stops mic before permission promise resolves
+    tuner.stop();
+    resolveStream(fakeStream);
+    await startPromise;
+
+    expect(tuner.isRunning()).toBe(false);
+    expect(trackStop).toHaveBeenCalledTimes(1);
+    expect(audioCtxCtor).not.toHaveBeenCalled();
+
+    vi.unstubAllGlobals();
+  });
 });

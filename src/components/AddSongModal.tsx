@@ -42,7 +42,7 @@ export interface AddSongModalProps {
   initialTab?: AddSongTab;
 }
 
-const GEMINI_KEY_STORAGE = 'sargam-studio-gemini-key';
+const GEMINI_KEY_STORAGE = 'sargam_studio_gemini_api_key';
 
 const DIFFICULTIES: ReadonlyArray<{ id: DifficultyLevel; label: string }> = [
   { id: 'beginner', label: 'Beginner' },
@@ -150,19 +150,38 @@ export function AddSongModal({
       window.clearInterval(timerRef.current);
       timerRef.current = null;
     }
+    const recorder = mediaRecorderRef.current;
+    if (recorder) {
+      recorder.ondataavailable = null;
+      recorder.onstop = null;
+      if (recorder.state !== 'inactive') {
+        try {
+          recorder.stop();
+        } catch {
+          // Ignore already-stopped MediaRecorder errors
+        }
+      }
+      mediaRecorderRef.current = null;
+    }
     if (mediaStreamRef.current) {
       for (const track of mediaStreamRef.current.getTracks()) {
         track.stop();
       }
       mediaStreamRef.current = null;
     }
-    mediaRecorderRef.current = null;
+    chunksRef.current = [];
     setIsRecording(false);
   };
 
   useEffect(() => {
     if (!isOpen) {
       cleanupRecordingResources();
+      setSelectedFile(null);
+      setSongTitle('');
+      setSongArtist('');
+      setLinkInput('');
+      setRecordSeconds(0);
+      setLocalError(null);
     }
     return () => {
       cleanupRecordingResources();
@@ -189,16 +208,20 @@ export function AddSongModal({
 
   const handleApiKeyChange = (value: string) => {
     setApiKey(value);
+    const trimmed = value.trim();
+    if (onSaveApiKey) {
+      onSaveApiKey(trimmed);
+      return;
+    }
     try {
-      if (value.trim()) {
-        window.localStorage.setItem(GEMINI_KEY_STORAGE, value.trim());
+      if (trimmed) {
+        window.localStorage.setItem(GEMINI_KEY_STORAGE, trimmed);
       } else {
         window.localStorage.removeItem(GEMINI_KEY_STORAGE);
       }
     } catch {
       // Ignore private browsing storage errors
     }
-    onSaveApiKey?.(value.trim());
   };
 
   const handleFilePicked = (file: File | null) => {

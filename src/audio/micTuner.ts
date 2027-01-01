@@ -118,6 +118,7 @@ export function detectFluteScale(
  */
 export function createMicTuner(): MicTunerAPI {
   let running = false;
+  let startGeneration = 0;
   let rafId: number | null = null;
   let mediaStream: MediaStream | null = null;
   let audioContext: AudioContext | null = null;
@@ -126,6 +127,7 @@ export function createMicTuner(): MicTunerAPI {
   let freqWindow: number[] = [];
 
   const cleanup = (): void => {
+    startGeneration += 1;
     running = false;
     freqWindow = [];
 
@@ -162,6 +164,7 @@ export function createMicTuner(): MicTunerAPI {
     onError?: (error: Error) => void,
   ): Promise<void> => {
     cleanup();
+    const generation = startGeneration;
 
     try {
       if (
@@ -179,6 +182,13 @@ export function createMicTuner(): MicTunerAPI {
           autoGainControl: false,
         },
       });
+
+      if (generation !== startGeneration) {
+        for (const track of stream.getTracks()) {
+          track.stop();
+        }
+        return;
+      }
 
       const AudioCtx =
         globalThis.AudioContext ??
@@ -261,6 +271,9 @@ export function createMicTuner(): MicTunerAPI {
         rafId = requestAnimationFrame(tick);
       }
     } catch (err) {
+      if (generation !== startGeneration) {
+        return;
+      }
       cleanup();
       const error = err instanceof Error ? err : new Error(String(err));
       if (onError) {

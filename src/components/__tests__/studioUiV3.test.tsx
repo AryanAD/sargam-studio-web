@@ -118,6 +118,52 @@ describe('AddSongModal', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('delegates API key storage to onSaveApiKey and resets stale form state when closed', () => {
+    const onSaveApiKey = vi.fn();
+    const { rerender } = render(
+      <AddSongModal
+        isOpen
+        initialTab="link"
+        onClose={vi.fn()}
+        onTranscribeFile={vi.fn()}
+        onGenerateFromLink={vi.fn()}
+        onSaveApiKey={onSaveApiKey}
+      />,
+    );
+
+    const linkInput = screen.getByPlaceholderText(/Paste https:\/\/youtu\.be/i);
+    fireEvent.change(linkInput, { target: { value: 'Kesariya' } });
+    expect(linkInput).toHaveValue('Kesariya');
+
+    const keyInput = screen.getByLabelText(/Gemini API Key/i);
+    fireEvent.change(keyInput, { target: { value: 'AIzaDelegatedKey' } });
+    expect(onSaveApiKey).toHaveBeenCalledWith('AIzaDelegatedKey');
+
+    // Close and reopen — stale linkInput should be cleared
+    rerender(
+      <AddSongModal
+        isOpen={false}
+        initialTab="link"
+        onClose={vi.fn()}
+        onTranscribeFile={vi.fn()}
+        onGenerateFromLink={vi.fn()}
+        onSaveApiKey={onSaveApiKey}
+      />,
+    );
+    rerender(
+      <AddSongModal
+        isOpen
+        initialTab="link"
+        onClose={vi.fn()}
+        onTranscribeFile={vi.fn()}
+        onGenerateFromLink={vi.fn()}
+        onSaveApiKey={onSaveApiKey}
+      />,
+    );
+
+    expect(screen.getByPlaceholderText(/Paste https:\/\/youtu\.be/i)).toHaveValue('');
+  });
 });
 
 describe('MicTunerModal', () => {

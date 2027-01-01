@@ -543,7 +543,9 @@ export function App() {
           title: meta.title,
           artist: meta.artist,
           onProgress: (progress, stage) => {
-            setAddSongProgress(progress);
+            const pct =
+              progress <= 1 ? Math.round(progress * 100) : Math.round(progress);
+            setAddSongProgress(Math.max(0, Math.min(100, pct)));
             setAddSongStage(stage);
           },
         });
@@ -663,7 +665,7 @@ export function App() {
           setIsMicListening(false);
         },
       );
-      setIsMicListening(true);
+      setIsMicListening(micTunerRef.current.isRunning());
     } catch (err) {
       const message =
         err instanceof Error
