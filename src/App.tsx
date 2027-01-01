@@ -7,27 +7,63 @@ import {
   getGuitarPosition,
   getRecorderFingering,
   midiToFreq,
+  midiToWestern,
   resolveSectionNotes,
   type BansuriFingeringMode,
+  type DifficultyLevel,
+  type FluteProfile,
   type InstrumentKind,
   type NotationMode,
+  type SongDocumentV2,
+  type TaalId,
+  type TanpuraTuning,
 } from './music';
 import {
   createBansuriPlayer,
+  createMicTuner,
+  detectFluteScale,
   type BansuriPlayerAPI,
+  type FluteDetectionResult,
+  type MicPitchReading,
+  type MicTunerAPI,
   type PlaybackState,
 } from './audio';
 import {
+  clearStoredGeminiKey,
+  generateSargamWithGemini,
+  getStoredGeminiKey,
+  parseSongLink,
+  setStoredGeminiKey,
+  transcribeAudioFile,
+} from './analysis';
+import {
+  deleteSong,
+  exportSargamPdf,
+  getSavedCustomFlutes,
+  importSongFromJsonFile,
+  listSavedSongs,
+  saveCustomFlute,
+  saveSong,
+} from './storage';
+import {
+  AccompanimentBar,
+  AddSongModal,
   ControlDeck,
   HeaderBar,
   InstrumentStage,
+  MicTunerModal,
   NoteStrip,
   PrintChart,
   SectionBar,
+  SourceEmbedBar,
   type SongPickerItem,
+  type TranscribeMeta,
 } from './components';
 
 const THEME_STORAGE_KEY = 'sargam-studio-theme';
+const DEMO_SONG_IDS = new Set(DEMO_SONGS.map((item) => item.id));
+const BUILTIN_FLUTE_IDS = new Set(FLUTE_PROFILES.map((item) => item.id));
+const MIC_CALIBRATION_TARGET_READINGS = 8;
 
 function getInitialTheme(): 'light' | 'dark' {
   try {
@@ -56,6 +92,11 @@ function getDefaultFluteId(): string {
 export function App() {
   const initialSong = DEMO_SONGS[0];
 
+  const [savedSongs, setSavedSongs] = useState<SongDocumentV2[]>([]);
+  const [customFlutes, setCustomFlutes] = useState<FluteProfile[]>(() =>
+    getSavedCustomFlutes(),
+  );
+
   const [selectedSongId, setSelectedSongId] = useState<string>(initialSong.id);
   const [selectedSectionId, setSelectedSectionId] = useState<string>(
     initialSong.sections[0].id,
@@ -72,19 +113,88 @@ export function App() {
   const [activeIndex, setActiveIndex] = useState<number>(0);
   const [playbackState, setPlaybackState] = useState<PlaybackState>('idle');
 
+  // Accompaniment state (Tanpura drone + Tabla/Metronome taal)
+  const [tanpuraEnabled, setTanpuraEnabled] = useState<boolean>(false);
+  const [tanpuraTuning, setTanpuraTuning] = useState<TanpuraTuning>('pa_sa');
+  const [tanpuraVolumeDb, setTanpuraVolumeDb] = useState<number>(-14);
+  const [taal, setTaal] = useState<TaalId>('off');
+  const [taalVolumeDb, setTaalVolumeDb] = useState<number>(-10);
+
+  // Add Song Modal state
+  const [isAddSongOpen, setIsAddSongOpen] = useState<boolean>(false);
+  const [isAddingSong, setIsAddingSong] = useState<boolean>(false);
+  const [addSongProgress, setAddSongProgress] = useState<number>(0);
+  const [addSongStage, setAddSongStage] = useState<string>('');
+  const [addSongError, setAddSongError] = useState<string | null>(null);
+  const [geminiApiKey, setGeminiApiKey] = useState<string>(() =>
+    getStoredGeminiKey(),
+  );
+
+  // Mic Tuner & Flute Detector Modal state
+  const [isTunerOpen, setIsTunerOpen] = useState<boolean>(false);
+  const [isMicListening, setIsMicListening] = useState<boolean>(false);
+  const [micReading, setMicReading] = useState<MicPitchReading | null>(null);
+  const [micError, setMicError] = useState<string | null>(null);
+  const [detectionProgress, setDetectionProgress] = useState<number>(0);
+  const [detectedFlute, setDetectedFlute] = useState<FluteDetectionResult | null>(
+    null,
+  );
+
+  // PDF Export state
+  const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
+  const [exportStatus, setExportStatus] = useState<string | null>(null);
+
   const playerRef = useRef<BansuriPlayerAPI | null>(null);
+  const micTunerRef = useRef<MicTunerAPI | null>(null);
+  const micReadingsRef = useRef<MicPitchReading[]>([]);
+  const exportStatusTimerRef = useRef<number | null>(null);
+  const instrumentRef = useRef<InstrumentKind>(instrument);
+  instrumentRef.current = instrument;
+  const taalRef = useRef<{ taal: TaalId; volumeDb: number }>({
+    taal,
+    volumeDb: taalVolumeDb,
+  });
+  taalRef.current = { taal, volumeDb: taalVolumeDb };
 
   const getPlayer = useCallback((): BansuriPlayerAPI => {
     if (!playerRef.current) {
-      playerRef.current = createBansuriPlayer();
+      const player = createBansuriPlayer();
+      player.setInstrument(instrumentRef.current);
+      if (taalRef.current.taal !== 'off') {
+        player.setTaal(taalRef.current);
+      }
+      playerRef.current = player;
     }
     return playerRef.current;
   }, []);
 
+  // Load saved songs from IndexedDB / localStorage on mount
+  useEffect(() => {
+    let active = true;
+    void listSavedSongs()
+      .then((songs) => {
+        if (active) {
+          setSavedSongs(songs);
+        }
+      })
+      .catch(() => {
+        // Ignore storage read failures; built-in demo songs remain available
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Cleanup audio player, mic tuner, and timers on unmount
   useEffect(() => {
     return () => {
+      micTunerRef.current?.stop();
+      micTunerRef.current = null;
       playerRef.current?.dispose();
       playerRef.current = null;
+      if (exportStatusTimerRef.current !== null) {
+        window.clearTimeout(exportStatusTimerRef.current);
+      }
     };
   }, []);
 
@@ -97,27 +207,47 @@ export function App() {
     }
   }, [theme]);
 
+  const allSongs = useMemo<SongDocumentV2[]>(() => {
+    const userSongs = savedSongs.filter((item) => !DEMO_SONG_IDS.has(item.id));
+    return [...DEMO_SONGS, ...userSongs];
+  }, [savedSongs]);
+
+  const allFluteProfiles = useMemo<FluteProfile[]>(() => {
+    const extras = customFlutes.filter((item) => !BUILTIN_FLUTE_IDS.has(item.id));
+    return [...FLUTE_PROFILES, ...extras];
+  }, [customFlutes]);
+
+  const allFluteProfilesRef = useRef<FluteProfile[]>(allFluteProfiles);
+  allFluteProfilesRef.current = allFluteProfiles;
+
   const song = useMemo(
-    () => DEMO_SONGS.find((item) => item.id === selectedSongId) ?? DEMO_SONGS[0],
-    [selectedSongId],
+    () => allSongs.find((item) => item.id === selectedSongId) ?? allSongs[0],
+    [allSongs, selectedSongId],
   );
+
+  const canDeleteSong = !DEMO_SONG_IDS.has(song.id);
 
   const fluteProfile = useMemo(
     () =>
-      FLUTE_PROFILES.find((item) => item.id === selectedFluteId) ?? FLUTE_PROFILES[0],
-    [selectedFluteId],
+      allFluteProfiles.find((item) => item.id === selectedFluteId) ??
+      allFluteProfiles[0],
+    [allFluteProfiles, selectedFluteId],
   );
 
   const songPickerItems: SongPickerItem[] = useMemo(
     () =>
-      DEMO_SONGS.map(({ id, title, artist, detectedKey }) => ({
+      allSongs.map(({ id, title, artist, detectedKey }) => ({
         id,
         title,
         artist,
         detectedKey,
       })),
-    [],
+    [allSongs],
   );
+
+  // Critical key behavior: autoTranspose only applies to Bansuri; Piano, Recorder,
+  // and Guitar always play in the song's actual key.
+  const effectiveAutoTranspose = instrument === 'bansuri' ? autoTranspose : false;
 
   const resolvedSections = useMemo(
     () =>
@@ -128,10 +258,10 @@ export function App() {
           song.tonicMidi,
           fluteProfile,
           fingeringMode,
-          autoTranspose,
+          effectiveAutoTranspose,
         ),
       })),
-    [song, fluteProfile, fingeringMode, autoTranspose],
+    [song, fluteProfile, fingeringMode, effectiveAutoTranspose],
   );
 
   const activeResolvedSection = useMemo(
@@ -150,10 +280,15 @@ export function App() {
 
   const activeTonicMidi = useMemo(
     () =>
-      autoTranspose
+      effectiveAutoTranspose
         ? getActiveFluteTonicMidi(fluteProfile, fingeringMode)
         : song.tonicMidi,
-    [autoTranspose, fluteProfile, fingeringMode, song.tonicMidi],
+    [effectiveAutoTranspose, fluteProfile, fingeringMode, song.tonicMidi],
+  );
+
+  const activeKeyLabel = useMemo(
+    () => midiToWestern(activeTonicMidi),
+    [activeTonicMidi],
   );
 
   const recorderFingering = useMemo(
@@ -166,16 +301,58 @@ export function App() {
     [activeNote?.playbackMidi, activeTonicMidi],
   );
 
+  // Sync Tanpura drone with active tonic & settings
+  useEffect(() => {
+    const settings = {
+      enabled: tanpuraEnabled,
+      tuning: tanpuraTuning,
+      tonicFreq: midiToFreq(activeTonicMidi),
+      volumeDb: tanpuraVolumeDb,
+    };
+
+    if (!tanpuraEnabled) {
+      playerRef.current?.setTanpura(settings);
+      return;
+    }
+
+    let cancelled = false;
+    const player = getPlayer();
+    void player
+      .ensureStarted()
+      .then(() => {
+        if (!cancelled) {
+          player.setTanpura(settings);
+        }
+      })
+      .catch(() => {
+        // Ignore AudioContext autoplay errors until next user gesture
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeTonicMidi,
+    getPlayer,
+    tanpuraEnabled,
+    tanpuraTuning,
+    tanpuraVolumeDb,
+  ]);
+
+  // Sync Taal accompaniment with player
+  useEffect(() => {
+    if (taal === 'off' && !playerRef.current) return;
+    getPlayer().setTaal({ taal, volumeDb: taalVolumeDb });
+  }, [getPlayer, taal, taalVolumeDb]);
+
   const stopPlayback = useCallback(() => {
     playerRef.current?.stop();
     setPlaybackState('idle');
   }, []);
 
-  const handleSelectSong = useCallback(
-    (songId: string) => {
+  const selectSongDocument = useCallback(
+    (nextSong: SongDocumentV2) => {
       stopPlayback();
-      const nextSong =
-        DEMO_SONGS.find((item) => item.id === songId) ?? DEMO_SONGS[0];
       setSelectedSongId(nextSong.id);
       setSelectedSectionId(nextSong.sections[0].id);
       setBpm(nextSong.bpm);
@@ -184,6 +361,28 @@ export function App() {
     },
     [stopPlayback],
   );
+
+  const handleSelectSong = useCallback(
+    (songId: string) => {
+      const nextSong =
+        allSongs.find((item) => item.id === songId) ?? allSongs[0];
+      selectSongDocument(nextSong);
+    },
+    [allSongs, selectSongDocument],
+  );
+
+  const handleDeleteSong = useCallback(async () => {
+    if (!canDeleteSong) return;
+    const targetId = song.id;
+    stopPlayback();
+    try {
+      await deleteSong(targetId);
+    } catch {
+      // Even if storage deletion fails, remove from active view safely
+    }
+    setSavedSongs((prev) => prev.filter((item) => item.id !== targetId));
+    selectSongDocument(DEMO_SONGS[0]);
+  }, [canDeleteSong, selectSongDocument, song.id, stopPlayback]);
 
   const handleSelectSection = useCallback(
     (sectionId: string) => {
@@ -198,6 +397,7 @@ export function App() {
     (nextInstrument: InstrumentKind) => {
       stopPlayback();
       setInstrument(nextInstrument);
+      playerRef.current?.setInstrument(nextInstrument);
       setActiveIndex(0);
     },
     [stopPlayback],
@@ -239,25 +439,34 @@ export function App() {
       if (!target) return;
       stopPlayback();
       setActiveIndex(index);
-      const durationSec = Math.max(0.25, Math.min(2.5, (target.event.beats * 60) / bpm));
+      const durationSec = Math.max(
+        0.25,
+        Math.min(2.5, (target.event.beats * 60) / bpm),
+      );
       const prevNote = index > 0 ? activeNotes[index - 1] : undefined;
       const glideFromFreq =
-        target.event.glideFrom && prevNote ? prevNote.playbackFreq : undefined;
-      void getPlayer().playSingleNote(
+        instrument === 'bansuri' && target.event.glideFrom && prevNote
+          ? prevNote.playbackFreq
+          : undefined;
+      const player = getPlayer();
+      player.setInstrument(instrument);
+      void player.playSingleNote(
         target.playbackFreq,
         durationSec,
         glideFromFreq,
       );
     },
-    [activeNotes, bpm, getPlayer, stopPlayback],
+    [activeNotes, bpm, getPlayer, instrument, stopPlayback],
   );
 
   const handlePianoKeyClick = useCallback(
     (midi: number) => {
       stopPlayback();
-      void getPlayer().playSingleNote(midiToFreq(midi), 0.65);
+      const player = getPlayer();
+      player.setInstrument(instrument);
+      void player.playSingleNote(midiToFreq(midi), 0.65);
     },
-    [getPlayer, stopPlayback],
+    [getPlayer, instrument, stopPlayback],
   );
 
   const handleTogglePlay = useCallback(() => {
@@ -267,7 +476,9 @@ export function App() {
     }
     if (activeNotes.length === 0) return;
 
-    void getPlayer().playSection(activeNotes, bpm, {
+    const player = getPlayer();
+    player.setInstrument(instrument);
+    void player.playSection(activeNotes, bpm, {
       onNoteStart: (_note, idx) => {
         setActiveIndex(idx);
       },
@@ -278,7 +489,270 @@ export function App() {
         setPlaybackState('idle');
       },
     });
-  }, [activeNotes, bpm, getPlayer, playbackState, stopPlayback]);
+  }, [activeNotes, bpm, getPlayer, instrument, playbackState, stopPlayback]);
+
+  // Add Song helpers
+  const persistAndSelectSong = useCallback(
+    async (newSong: SongDocumentV2) => {
+      await saveSong(newSong);
+      setSavedSongs((prev) => [
+        newSong,
+        ...prev.filter((item) => item.id !== newSong.id),
+      ]);
+      selectSongDocument(newSong);
+      setIsAddSongOpen(false);
+      setAddSongProgress(0);
+      setAddSongStage('');
+      setAddSongError(null);
+    },
+    [selectSongDocument],
+  );
+
+  const handleOpenAddSong = useCallback(() => {
+    setAddSongError(null);
+    setAddSongProgress(0);
+    setAddSongStage('');
+    setIsAddSongOpen(true);
+  }, []);
+
+  const handleCloseAddSong = useCallback(() => {
+    if (isAddingSong) return;
+    setIsAddSongOpen(false);
+    setAddSongError(null);
+  }, [isAddingSong]);
+
+  const handleSaveApiKey = useCallback((nextKey: string) => {
+    const trimmed = nextKey.trim();
+    if (trimmed) {
+      setStoredGeminiKey(trimmed);
+    } else {
+      clearStoredGeminiKey();
+    }
+    setGeminiApiKey(trimmed);
+  }, []);
+
+  const handleTranscribeFile = useCallback(
+    async (file: File, meta: TranscribeMeta) => {
+      setIsAddingSong(true);
+      setAddSongError(null);
+      setAddSongProgress(5);
+      setAddSongStage('Decoding audio…');
+      try {
+        const transcribed = await transcribeAudioFile(file, {
+          difficulty: meta.difficulty,
+          title: meta.title,
+          artist: meta.artist,
+          onProgress: (progress, stage) => {
+            setAddSongProgress(progress);
+            setAddSongStage(stage);
+          },
+        });
+        await persistAndSelectSong(transcribed);
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : 'Failed to transcribe audio file.';
+        setAddSongError(message);
+      } finally {
+        setIsAddingSong(false);
+      }
+    },
+    [persistAndSelectSong],
+  );
+
+  const handleGenerateFromLink = useCallback(
+    async (input: string, apiKey: string, difficulty: DifficultyLevel) => {
+      setIsAddingSong(true);
+      setAddSongError(null);
+      setAddSongProgress(15);
+      setAddSongStage('Parsing song link…');
+      try {
+        if (apiKey.trim()) {
+          handleSaveApiKey(apiKey);
+        }
+        const parsedLink = parseSongLink(input);
+        setAddSongProgress(45);
+        setAddSongStage('Generating Sargam with Gemini…');
+        const generated = await generateSargamWithGemini({
+          apiKey,
+          input,
+          parsedLink,
+          difficulty,
+          fluteName: fluteProfile.name,
+        });
+        setAddSongProgress(95);
+        setAddSongStage('Saving song to library…');
+        await persistAndSelectSong(generated);
+      } catch (err) {
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Failed to generate Sargam from link.';
+        setAddSongError(message);
+      } finally {
+        setIsAddingSong(false);
+      }
+    },
+    [fluteProfile.name, handleSaveApiKey, persistAndSelectSong],
+  );
+
+  const handleImportJson = useCallback(
+    async (jsonText: string) => {
+      setIsAddingSong(true);
+      setAddSongError(null);
+      setAddSongProgress(40);
+      setAddSongStage('Validating song JSON…');
+      try {
+        const jsonFile = new File([jsonText], 'imported-song.json', {
+          type: 'application/json',
+        });
+        const imported = await importSongFromJsonFile(jsonFile);
+        await persistAndSelectSong(imported);
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : 'Failed to import song JSON.';
+        setAddSongError(message);
+      } finally {
+        setIsAddingSong(false);
+      }
+    },
+    [persistAndSelectSong],
+  );
+
+  // Mic Tuner & Flute Scale Detector handlers
+  const stopMic = useCallback(() => {
+    micTunerRef.current?.stop();
+    setIsMicListening(false);
+  }, []);
+
+  const handleStartMic = useCallback(async () => {
+    setMicError(null);
+    setDetectedFlute(null);
+    setDetectionProgress(0);
+    micReadingsRef.current = [];
+
+    if (!micTunerRef.current) {
+      micTunerRef.current = createMicTuner();
+    }
+
+    try {
+      await micTunerRef.current.start(
+        (reading) => {
+          setMicReading(reading);
+          const nextReadings = [...micReadingsRef.current, reading].slice(-12);
+          micReadingsRef.current = nextReadings;
+
+          const detected = detectFluteScale(
+            nextReadings,
+            allFluteProfilesRef.current,
+          );
+          if (detected) {
+            setDetectedFlute(detected);
+            setDetectionProgress(100);
+          } else {
+            const pct = Math.min(
+              95,
+              Math.round(
+                (nextReadings.length / MIC_CALIBRATION_TARGET_READINGS) * 100,
+              ),
+            );
+            setDetectionProgress(pct);
+          }
+        },
+        (error) => {
+          setMicError(error.message);
+          setIsMicListening(false);
+        },
+      );
+      setIsMicListening(true);
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Could not access microphone. Check browser permissions.';
+      setMicError(message);
+      setIsMicListening(false);
+    }
+  }, []);
+
+  const handleOpenTuner = useCallback(() => {
+    setMicError(null);
+    setMicReading(null);
+    setDetectedFlute(null);
+    setDetectionProgress(0);
+    setIsTunerOpen(true);
+  }, []);
+
+  const handleCloseTuner = useCallback(() => {
+    stopMic();
+    setIsTunerOpen(false);
+  }, [stopMic]);
+
+  const handleUseDetectedFlute = useCallback(
+    (profile: FluteProfile) => {
+      if (profile.isCustom || !BUILTIN_FLUTE_IDS.has(profile.id)) {
+        try {
+          saveCustomFlute(profile);
+          setCustomFlutes(getSavedCustomFlutes());
+        } catch {
+          setCustomFlutes((prev) => [
+            profile,
+            ...prev.filter((item) => item.id !== profile.id),
+          ]);
+        }
+      }
+      stopPlayback();
+      setSelectedFluteId(profile.id);
+      setFingeringMode('hindustani_3_closed');
+      handleCloseTuner();
+    },
+    [handleCloseTuner, stopPlayback],
+  );
+
+  // PDF Export & Print handlers
+  const handleDownloadPdf = useCallback(async () => {
+    if (isExportingPdf) return;
+    setIsExportingPdf(true);
+    setExportStatus(null);
+    if (exportStatusTimerRef.current !== null) {
+      window.clearTimeout(exportStatusTimerRef.current);
+      exportStatusTimerRef.current = null;
+    }
+
+    try {
+      const result = await exportSargamPdf({
+        song,
+        bpm,
+        fluteProfile,
+        fingeringMode,
+        notation,
+        resolvedSections,
+      });
+
+      const statusText =
+        result.method === 'share'
+          ? 'Opened Share Sheet'
+          : result.method === 'download'
+            ? 'Saved PDF'
+            : 'PDF ready';
+      setExportStatus(statusText);
+    } catch {
+      setExportStatus('PDF export failed');
+    } finally {
+      setIsExportingPdf(false);
+      exportStatusTimerRef.current = window.setTimeout(() => {
+        setExportStatus(null);
+        exportStatusTimerRef.current = null;
+      }, 3500);
+    }
+  }, [
+    bpm,
+    fingeringMode,
+    fluteProfile,
+    isExportingPdf,
+    notation,
+    resolvedSections,
+    song,
+  ]);
 
   const handlePrint = useCallback(() => {
     window.print();
@@ -286,6 +760,8 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (isAddSongOpen || isTunerOpen) return;
+
       const target = event.target as HTMLElement | null;
       if (target) {
         const tag = target.tagName;
@@ -316,7 +792,14 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeNotes.length, handleSelectNote, handleTogglePlay, safeActiveIndex]);
+  }, [
+    activeNotes.length,
+    handleSelectNote,
+    handleTogglePlay,
+    isAddSongOpen,
+    isTunerOpen,
+    safeActiveIndex,
+  ]);
 
   return (
     <>
@@ -327,7 +810,7 @@ export function App() {
           onSelectSong={handleSelectSong}
           instrument={instrument}
           onSelectInstrument={handleSelectInstrument}
-          fluteProfiles={[...FLUTE_PROFILES]}
+          fluteProfiles={allFluteProfiles}
           selectedFluteId={fluteProfile.id}
           onSelectFlute={handleSelectFlute}
           fingeringMode={fingeringMode}
@@ -338,7 +821,21 @@ export function App() {
           onToggleAutoTranspose={handleToggleAutoTranspose}
           theme={theme}
           onToggleTheme={handleToggleTheme}
+          onOpenAddSong={handleOpenAddSong}
+          onOpenTuner={handleOpenTuner}
+          canDeleteSong={canDeleteSong}
+          onDeleteSong={handleDeleteSong}
+          activeKeyLabel={activeKeyLabel}
         />
+
+        {song.embedUrl && (
+          <SourceEmbedBar
+            embedUrl={song.embedUrl}
+            sourceUrl={song.sourceUrl}
+            sourcePlatform={song.sourcePlatform}
+            songTitle={song.title}
+          />
+        )}
 
         <InstrumentStage
           instrument={instrument}
@@ -358,7 +855,24 @@ export function App() {
           bpm={bpm}
           onTogglePlay={handleTogglePlay}
           onBpmChange={handleBpmChange}
+          onDownloadPdf={handleDownloadPdf}
+          isExportingPdf={isExportingPdf}
+          exportStatus={exportStatus}
           onPrint={handlePrint}
+        />
+
+        <AccompanimentBar
+          tanpuraEnabled={tanpuraEnabled}
+          tanpuraTuning={tanpuraTuning}
+          tonicLabel={activeKeyLabel}
+          tanpuraVolumeDb={tanpuraVolumeDb}
+          onToggleTanpura={() => setTanpuraEnabled((prev) => !prev)}
+          onTanpuraTuningChange={setTanpuraTuning}
+          onTanpuraVolumeChange={setTanpuraVolumeDb}
+          taal={taal}
+          taalVolumeDb={taalVolumeDb}
+          onTaalChange={setTaal}
+          onTaalVolumeChange={setTaalVolumeDb}
         />
 
         <SectionBar
@@ -375,6 +889,35 @@ export function App() {
           onSelectNote={handleSelectNote}
         />
       </div>
+
+      <AddSongModal
+        isOpen={isAddSongOpen}
+        onClose={handleCloseAddSong}
+        onTranscribeFile={handleTranscribeFile}
+        onGenerateFromLink={handleGenerateFromLink}
+        onImportJson={handleImportJson}
+        savedApiKey={geminiApiKey}
+        onSaveApiKey={handleSaveApiKey}
+        isBusy={isAddingSong}
+        progress={addSongProgress}
+        progressStage={addSongStage}
+        error={addSongError}
+      />
+
+      <MicTunerModal
+        isOpen={isTunerOpen}
+        onClose={handleCloseTuner}
+        isListening={isMicListening}
+        onStartMic={handleStartMic}
+        onStopMic={stopMic}
+        reading={micReading}
+        micError={micError}
+        detectionProgress={detectionProgress}
+        detectedFlute={detectedFlute}
+        onUseDetectedFlute={handleUseDetectedFlute}
+        targetNote={activeNote}
+        notation={notation}
+      />
 
       <PrintChart
         song={song}
