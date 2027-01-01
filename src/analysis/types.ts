@@ -6,6 +6,12 @@ export interface TranscribeOptions {
   title?: string;
   artist?: string;
   maxDurationSec?: number;
+  startSec?: number;
+  endSec?: number;
+  usePolyphonicSeparation?: boolean;
+  sourceUrl?: string;
+  sourcePlatform?: 'youtube' | 'spotify' | 'audio_url' | 'mic';
+  embedUrl?: string;
   onProgress?: (progress: number, stage: string) => void;
 }
 
