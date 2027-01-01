@@ -1,4 +1,4 @@
-import { Play, Printer, Square } from 'lucide-react';
+import { Download, Loader2, Play, Printer, Square } from 'lucide-react';
 
 export interface ControlDeckProps {
   isPlaying: boolean;
@@ -7,7 +7,10 @@ export interface ControlDeckProps {
   maxBpm?: number;
   onTogglePlay: () => void;
   onBpmChange: (bpm: number) => void;
-  onPrint: () => void;
+  onDownloadPdf?: () => void;
+  isExportingPdf?: boolean;
+  exportStatus?: string | null;
+  onPrint?: () => void;
 }
 
 export function ControlDeck({
@@ -17,8 +20,19 @@ export function ControlDeck({
   maxBpm = 160,
   onTogglePlay,
   onBpmChange,
+  onDownloadPdf,
+  isExportingPdf = false,
+  exportStatus = null,
   onPrint,
 }: ControlDeckProps) {
+  const handlePdfAction = () => {
+    if (onDownloadPdf) {
+      onDownloadPdf();
+    } else if (onPrint) {
+      onPrint();
+    }
+  };
+
   return (
     <section className="control-deck no-print" aria-label="Playback and tempo controls">
       <div className="control-deck-main">
@@ -63,20 +77,53 @@ export function ControlDeck({
           />
         </div>
 
-        <button
-          type="button"
-          className="btn-secondary print-btn"
-          onClick={onPrint}
-          title="Print clean Sargam notation sheet"
-        >
-          <Printer size={16} aria-hidden="true" />
-          <span>Print Chart</span>
-        </button>
+        <div className="control-deck-export">
+          <button
+            type="button"
+            className="btn-secondary pdf-btn"
+            onClick={handlePdfAction}
+            disabled={isExportingPdf}
+            title="Download clean Sargam notation PDF"
+          >
+            {isExportingPdf ? (
+              <>
+                <Loader2 size={16} className="spin-icon" aria-hidden="true" />
+                <span>Exporting PDF…</span>
+              </>
+            ) : (
+              <>
+                <Download size={16} aria-hidden="true" />
+                <span>Download PDF</span>
+              </>
+            )}
+          </button>
+
+          {onPrint && (
+            <button
+              type="button"
+              className="icon-button print-icon-btn"
+              onClick={onPrint}
+              aria-label="Print Sargam chart"
+              title="Print Sargam chart"
+            >
+              <Printer size={16} aria-hidden="true" />
+            </button>
+          )}
+        </div>
       </div>
 
-      <p className="shortcuts-hint">
-        <kbd>Space</kbd> Play/Stop <span aria-hidden="true">·</span> <kbd>←</kbd>/<kbd>→</kbd> Step notes
-      </p>
+      <div className="control-deck-footer">
+        <p className="shortcuts-hint">
+          <kbd>Space</kbd> Play/Stop <span aria-hidden="true">·</span> <kbd>←</kbd>/<kbd>→</kbd>{' '}
+          Step notes
+        </p>
+
+        {exportStatus && (
+          <span className="export-status-pill" role="status" aria-live="polite">
+            {exportStatus}
+          </span>
+        )}
+      </div>
     </section>
   );
 }

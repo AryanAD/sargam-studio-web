@@ -1,7 +1,18 @@
 import * as Tone from 'tone';
-import type { ResolvedNote } from '../music/types';
-import { BansuriSynth } from './bansuriSynth';
-import type { BansuriPlayerAPI, PlaybackCallbacks, PlaybackState } from './types';
+import type { InstrumentKind, ResolvedNote } from '../music/types';
+import {
+  createInstrumentVoice,
+  type InstrumentVoice,
+} from './instrumentSynths';
+import { TaalEngine } from './taalEngine';
+import { TanpuraEngine } from './tanpuraEngine';
+import type {
+  BansuriPlayerAPI,
+  PlaybackCallbacks,
+  PlaybackState,
+  TaalSettings,
+  TanpuraSettings,
+} from './types';
 
 const MIN_BPM = 30;
 const MAX_BPM = 260;
@@ -32,27 +43,42 @@ function resolveGlideFromFreq(
 }
 
 /**
- * Creates a sample-accurate Tone.js Transport player for Bansuri playback.
+ * Creates a sample-accurate Tone.js Transport player for Sargam Studio.
  * Uses Tone.getTransport() lookahead scheduling and Tone.getDraw().schedule()
- * for UI callbacks (zero setTimeout/setInterval note sequencing).
+ * for UI callbacks (zero setTimeout/setInterval note sequencing), supporting
+ * multi-instrument synthesis, Tanpura drone, and Transport-synced Taal rhythms.
  */
 export function createBansuriPlayer(): BansuriPlayerAPI {
-  let synth: BansuriSynth | null = null;
+  const voices: Partial<Record<InstrumentKind, InstrumentVoice>> = {};
+  let tanpuraEngine: TanpuraEngine | null = null;
+  let taalEngine: TaalEngine | null = null;
+  let taalSettings: TaalSettings = { taal: 'off', volumeDb: -10 };
+
   let state: PlaybackState = 'idle';
   let activeCallbacks: PlaybackCallbacks | undefined;
   let scheduledEventIds: number[] = [];
   let playbackGeneration = 0;
   let disposed = false;
+  let activeInstrument: InstrumentKind = 'bansuri';
 
-  const getSynth = (): BansuriSynth => {
-    if (!synth) {
-      synth = new BansuriSynth();
+  const getActiveVoice = (): InstrumentVoice => {
+    let voice = voices[activeInstrument];
+    if (!voice) {
+      voice = createInstrumentVoice(activeInstrument);
+      voices[activeInstrument] = voice;
     }
-    return synth;
+    return voice;
+  };
+
+  const releaseAllVoices = (time?: number): void => {
+    for (const voice of Object.values(voices)) {
+      voice?.releaseAll(time);
+    }
   };
 
   const clearScheduledEvents = (): void => {
     const transport = Tone.getTransport();
+    taalEngine?.clear();
     for (const id of scheduledEventIds) {
       transport.clear(id);
     }
@@ -65,7 +91,7 @@ export function createBansuriPlayer(): BansuriPlayerAPI {
     const transport = Tone.getTransport();
     clearScheduledEvents();
     transport.stop();
-    synth?.releaseAll();
+    releaseAllVoices();
 
     const prevCallbacks = activeCallbacks;
     activeCallbacks = undefined;
@@ -81,7 +107,7 @@ export function createBansuriPlayer(): BansuriPlayerAPI {
   const ensureStarted = async (): Promise<void> => {
     if (disposed) return;
     await Tone.start();
-    getSynth();
+    getActiveVoice();
   };
 
   const playSingleNote = async (
@@ -98,7 +124,7 @@ export function createBansuriPlayer(): BansuriPlayerAPI {
     await ensureStarted();
     if (disposed || generation !== playbackGeneration) return;
 
-    getSynth().triggerNote(freq, durationSec, undefined, glideFromFreq);
+    getActiveVoice().triggerNote(freq, durationSec, undefined, glideFromFreq);
   };
 
   const playSection = async (
@@ -134,6 +160,14 @@ export function createBansuriPlayer(): BansuriPlayerAPI {
     transport.bpm.value = safeBpm;
     transport.position = 0;
 
+    if (taalSettings.taal !== 'off') {
+      if (!taalEngine) {
+        taalEngine = new TaalEngine();
+        taalEngine.configure(taalSettings);
+      }
+      taalEngine.scheduleLoop(transport);
+    }
+
     let cursorBeat = 0;
     let maxEndBeat = 0;
 
@@ -164,7 +198,12 @@ export function createBansuriPlayer(): BansuriPlayerAPI {
           ((beats * 60) / currentBpm) * LEGATO_GATE_RATIO,
         );
 
-        getSynth().triggerNote(note.playbackFreq, durationSec, time, glideFromFreq);
+        getActiveVoice().triggerNote(
+          note.playbackFreq,
+          durationSec,
+          time,
+          glideFromFreq,
+        );
 
         draw.schedule(() => {
           if (disposed || generation !== playbackGeneration) return;
@@ -182,7 +221,7 @@ export function createBansuriPlayer(): BansuriPlayerAPI {
       const finishedCallbacks = activeCallbacks;
       clearScheduledEvents();
       transport.stop();
-      synth?.releaseAll(time);
+      releaseAllVoices(time);
       state = 'idle';
       activeCallbacks = undefined;
 
@@ -210,6 +249,37 @@ export function createBansuriPlayer(): BansuriPlayerAPI {
     }
   };
 
+  const setInstrument = (instrument: InstrumentKind): void => {
+    if (disposed) return;
+    if (instrument === activeInstrument) return;
+    voices[activeInstrument]?.releaseAll();
+    activeInstrument = instrument;
+  };
+
+  const getInstrument = (): InstrumentKind => activeInstrument;
+
+  const setTanpura = (options: TanpuraSettings): void => {
+    if (disposed) return;
+    if (!tanpuraEngine && !options.enabled) return;
+    if (!tanpuraEngine) {
+      tanpuraEngine = new TanpuraEngine();
+    }
+    tanpuraEngine.configure(options);
+  };
+
+  const setTaal = (options: TaalSettings): void => {
+    if (disposed) return;
+    taalSettings = { ...options };
+    if (!taalEngine && options.taal === 'off') return;
+    if (!taalEngine) {
+      taalEngine = new TaalEngine();
+    }
+    taalEngine.configure(options);
+    if (state === 'playing' && options.taal !== 'off') {
+      taalEngine.scheduleLoop(Tone.getTransport());
+    }
+  };
+
   const stop = (): void => {
     stopInternal(true);
   };
@@ -218,8 +288,17 @@ export function createBansuriPlayer(): BansuriPlayerAPI {
     if (disposed) return;
     stopInternal(true);
     disposed = true;
-    synth?.dispose();
-    synth = null;
+
+    for (const key of Object.keys(voices) as InstrumentKind[]) {
+      voices[key]?.dispose();
+      delete voices[key];
+    }
+
+    tanpuraEngine?.dispose();
+    tanpuraEngine = null;
+
+    taalEngine?.dispose();
+    taalEngine = null;
   };
 
   return {
@@ -227,6 +306,10 @@ export function createBansuriPlayer(): BansuriPlayerAPI {
     playSingleNote,
     playSection,
     setBpm,
+    setInstrument,
+    getInstrument,
+    setTanpura,
+    setTaal,
     stop,
     dispose,
   };

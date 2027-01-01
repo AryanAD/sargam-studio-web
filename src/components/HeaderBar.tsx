@@ -1,4 +1,4 @@
-import { ArrowRightLeft, Moon, Music, Sun } from 'lucide-react';
+import { ArrowRightLeft, Gauge, Moon, Music, Plus, Sun, Trash2 } from 'lucide-react';
 import type {
   BansuriFingeringMode,
   FluteProfile,
@@ -31,6 +31,11 @@ export interface HeaderBarProps {
   onToggleAutoTranspose: () => void;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
+  onOpenAddSong?: () => void;
+  onOpenTuner?: () => void;
+  canDeleteSong?: boolean;
+  onDeleteSong?: () => void;
+  activeKeyLabel?: string;
 }
 
 const INSTRUMENTS: ReadonlyArray<{ id: InstrumentKind; label: string }> = [
@@ -63,6 +68,11 @@ export function HeaderBar({
   onToggleAutoTranspose,
   theme,
   onToggleTheme,
+  onOpenAddSong,
+  onOpenTuner,
+  canDeleteSong = false,
+  onDeleteSong,
+  activeKeyLabel,
 }: HeaderBarProps) {
   return (
     <header className="studio-header no-print">
@@ -72,12 +82,47 @@ export function HeaderBar({
             <Music size={18} strokeWidth={2.2} />
           </span>
           <div className="brand-copy">
-            <h1 className="brand-title">Sargam Studio</h1>
+            <div className="brand-title-row">
+              <h1 className="brand-title">Sargam Studio</h1>
+              {activeKeyLabel && (
+                <span
+                  className="active-key-badge"
+                  data-testid="active-key-badge"
+                  title="Active playback tonic key for all instruments"
+                >
+                  Key: {activeKeyLabel}
+                </span>
+              )}
+            </div>
             <span className="brand-subtitle">Bansuri &amp; Multi-Instrument Practice</span>
           </div>
         </div>
 
         <div className="header-quick-actions">
+          {onOpenAddSong && (
+            <button
+              type="button"
+              className="action-pill-primary"
+              onClick={onOpenAddSong}
+              title="Upload audio, hum a melody, or paste a YouTube/Spotify link"
+            >
+              <Plus size={15} strokeWidth={2.4} aria-hidden="true" />
+              <span>Add Song</span>
+            </button>
+          )}
+
+          {onOpenTuner && (
+            <button
+              type="button"
+              className="toggle-pill"
+              onClick={onOpenTuner}
+              title="Detect your physical flute scale or open the live pitch tuner"
+            >
+              <Gauge size={14} aria-hidden="true" />
+              <span>Tuner</span>
+            </button>
+          )}
+
           <button
             type="button"
             className={`toggle-pill${autoTranspose ? ' is-active' : ''}`}
@@ -102,21 +147,37 @@ export function HeaderBar({
       </div>
 
       <div className="header-controls-grid">
-        <label className="control-field control-field-song">
-          <span className="control-label">Song</span>
-          <select
-            className="studio-select"
-            aria-label="Select song"
-            value={selectedSongId}
-            onChange={(e) => onSelectSong(e.target.value)}
-          >
-            {songs.map((song) => (
-              <option key={song.id} value={song.id}>
-                {song.title} — {song.artist} ({song.detectedKey})
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="control-field control-field-song">
+          <label htmlFor="studio-song-select" className="control-label">
+            Song
+          </label>
+          <div className="song-select-row">
+            <select
+              id="studio-song-select"
+              className="studio-select"
+              aria-label="Select song"
+              value={selectedSongId}
+              onChange={(e) => onSelectSong(e.target.value)}
+            >
+              {songs.map((song) => (
+                <option key={song.id} value={song.id}>
+                  {song.title} — {song.artist} ({song.detectedKey})
+                </option>
+              ))}
+            </select>
+            {canDeleteSong && onDeleteSong && (
+              <button
+                type="button"
+                className="icon-button icon-button-danger"
+                onClick={onDeleteSong}
+                aria-label="Delete saved song"
+                title="Delete this saved song"
+              >
+                <Trash2 size={15} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        </div>
 
         <label className="control-field control-field-flute">
           <span className="control-label">Physical Flute Scale</span>

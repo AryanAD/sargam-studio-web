@@ -7,9 +7,16 @@ interface ScheduledEvent {
   callback: (time: number) => void;
 }
 
+interface RepeatEvent {
+  id: number;
+  interval: string | number;
+  callback: (time: number) => void;
+}
+
 const mockState = vi.hoisted(() => {
   let nextEventId = 1;
   let scheduledEvents: ScheduledEvent[] = [];
+  let repeatEvents: RepeatEvent[] = [];
   const drawCallbacks: Array<{ callback: () => void; time: number }> = [];
   const triggerAttackReleaseCalls: Array<{
     freq: number;
@@ -17,6 +24,23 @@ const mockState = vi.hoisted(() => {
     time?: number;
   }> = [];
   const triggerReleaseCalls: number[] = [];
+
+  const voiceCalls = {
+    mono: [] as Array<{ freq: number; duration: number; time?: number }>,
+    poly: [] as Array<{ freq: number; duration: number; time?: number }>,
+    fm: [] as Array<{ freq: number; duration: number; time?: number }>,
+    pluck: [] as Array<{ freq: number; duration: number; time?: number }>,
+    synth: [] as Array<{ freq: number; duration: number; time?: number }>,
+    membrane: [] as Array<{ note: string | number; duration: string | number }>,
+    noiseSynth: [] as Array<{ duration: string | number }>,
+    polyReleaseAll: 0,
+    fmRelease: 0,
+    pluckRelease: 0,
+  };
+
+  const clockCallbacks: Array<(time: number) => void> = [];
+  const clockStartCalls = { count: 0 };
+  const clockStopCalls = { count: 0 };
 
   const bpmObj = {
     value: 120,
@@ -34,11 +58,20 @@ const mockState = vi.hoisted(() => {
       scheduledEvents.push({ id, time, callback });
       return id;
     }),
+    scheduleRepeat: vi.fn(
+      (callback: (time: number) => void, interval: string | number) => {
+        const id = nextEventId++;
+        repeatEvents.push({ id, interval, callback });
+        return id;
+      },
+    ),
     clear: vi.fn((id: number) => {
       scheduledEvents = scheduledEvents.filter((evt) => evt.id !== id);
+      repeatEvents = repeatEvents.filter((evt) => evt.id !== id);
     }),
     cancel: vi.fn(() => {
       scheduledEvents = [];
+      repeatEvents = [];
     }),
     start: vi.fn(),
     stop: vi.fn(),
@@ -60,18 +93,38 @@ const mockState = vi.hoisted(() => {
     startFn,
     nowFn,
     getScheduledEvents: () => scheduledEvents,
+    getRepeatEvents: () => repeatEvents,
     drawCallbacks,
     triggerAttackReleaseCalls,
     triggerReleaseCalls,
+    voiceCalls,
+    clockCallbacks,
+    clockStartCalls,
+    clockStopCalls,
     reset() {
       nextEventId = 1;
       scheduledEvents = [];
+      repeatEvents = [];
       drawCallbacks.length = 0;
       triggerAttackReleaseCalls.length = 0;
       triggerReleaseCalls.length = 0;
+      voiceCalls.mono.length = 0;
+      voiceCalls.poly.length = 0;
+      voiceCalls.fm.length = 0;
+      voiceCalls.pluck.length = 0;
+      voiceCalls.synth.length = 0;
+      voiceCalls.membrane.length = 0;
+      voiceCalls.noiseSynth.length = 0;
+      voiceCalls.polyReleaseAll = 0;
+      voiceCalls.fmRelease = 0;
+      voiceCalls.pluckRelease = 0;
+      clockCallbacks.length = 0;
+      clockStartCalls.count = 0;
+      clockStopCalls.count = 0;
       bpmObj.value = 120;
       bpmObj.rampTo.mockClear();
       transport.schedule.mockClear();
+      transport.scheduleRepeat.mockClear();
       transport.clear.mockClear();
       transport.cancel.mockClear();
       transport.start.mockClear();
@@ -99,10 +152,83 @@ vi.mock('tone', () => {
     triggerAttackRelease = vi.fn(
       (freq: number, duration: number, time?: number) => {
         mockState.triggerAttackReleaseCalls.push({ freq, duration, time });
+        mockState.voiceCalls.mono.push({ freq, duration, time });
       },
     );
     triggerRelease = vi.fn((time: number) => {
       mockState.triggerReleaseCalls.push(time);
+    });
+  }
+
+  class MockSynth extends MockNode {
+    triggerAttackRelease = vi.fn(
+      (freq: number, duration: number, time?: number) => {
+        mockState.voiceCalls.synth.push({ freq, duration, time });
+      },
+    );
+    triggerRelease = vi.fn();
+  }
+
+  class MockPolySynth extends MockNode {
+    triggerAttackRelease = vi.fn(
+      (freq: number, duration: number, time?: number) => {
+        mockState.voiceCalls.poly.push({ freq, duration, time });
+      },
+    );
+    releaseAll = vi.fn(() => {
+      mockState.voiceCalls.polyReleaseAll += 1;
+    });
+  }
+
+  class MockFMSynth extends MockNode {
+    triggerAttackRelease = vi.fn(
+      (freq: number, duration: number, time?: number) => {
+        mockState.voiceCalls.fm.push({ freq, duration, time });
+      },
+    );
+    triggerRelease = vi.fn(() => {
+      mockState.voiceCalls.fmRelease += 1;
+    });
+  }
+
+  class MockPluckSynth extends MockNode {
+    triggerAttackRelease = vi.fn(
+      (freq: number, duration: number, time?: number) => {
+        mockState.voiceCalls.pluck.push({ freq, duration, time });
+      },
+    );
+    triggerAttack = vi.fn();
+    triggerRelease = vi.fn(() => {
+      mockState.voiceCalls.pluckRelease += 1;
+    });
+  }
+
+  class MockMembraneSynth extends MockNode {
+    triggerAttackRelease = vi.fn(
+      (note: string | number, duration: string | number) => {
+        mockState.voiceCalls.membrane.push({ note, duration });
+      },
+    );
+  }
+
+  class MockNoiseSynth extends MockNode {
+    triggerAttackRelease = vi.fn((duration: string | number) => {
+      mockState.voiceCalls.noiseSynth.push({ duration });
+    });
+  }
+
+  class MockClock extends MockNode {
+    constructor(callback: (time: number) => void) {
+      super();
+      mockState.clockCallbacks.push(callback);
+    }
+    start = vi.fn(() => {
+      mockState.clockStartCalls.count += 1;
+      return this;
+    });
+    stop = vi.fn(() => {
+      mockState.clockStopCalls.count += 1;
+      return this;
     });
   }
 
@@ -119,6 +245,7 @@ vi.mock('tone', () => {
   class MockFilter extends MockNode {
     frequency = {
       setValueAtTime: vi.fn(),
+      exponentialRampToValueAtTime: vi.fn(),
     };
   }
 
@@ -127,7 +254,14 @@ vi.mock('tone', () => {
     triggerRelease = vi.fn();
   }
 
-  class MockVolume extends MockNode {}
+  class MockVolume extends MockNode {
+    volume = {
+      value: 0,
+      rampTo: vi.fn((val: number) => {
+        this.volume.value = val;
+      }),
+    };
+  }
   class MockGain extends MockNode {}
   class MockReverb extends MockNode {}
   class MockLimiter extends MockNode {}
@@ -138,6 +272,13 @@ vi.mock('tone', () => {
     getTransport: () => mockState.transport,
     getDraw: () => mockState.draw,
     MonoSynth: MockMonoSynth,
+    Synth: MockSynth,
+    PolySynth: MockPolySynth,
+    FMSynth: MockFMSynth,
+    PluckSynth: MockPluckSynth,
+    MembraneSynth: MockMembraneSynth,
+    NoiseSynth: MockNoiseSynth,
+    Clock: MockClock,
     LFO: MockLFO,
     Noise: MockNoise,
     Filter: MockFilter,
@@ -149,6 +290,10 @@ vi.mock('tone', () => {
   };
 });
 
+import {
+  foldTanpuraTonicFreq,
+  getTanpuraStringFrequencies,
+} from '../tanpuraEngine';
 import { createBansuriPlayer } from '../transportPlayer';
 
 function makeResolvedNote(
@@ -376,6 +521,110 @@ describe('createBansuriPlayer', () => {
     await singlePromise;
 
     expect(mockState.triggerAttackReleaseCalls).toHaveLength(0);
+
+    player.dispose();
+  });
+
+  it('switches instruments (piano, recorder, guitar, bansuri), invokes distinct voices, and releases prior audio', async () => {
+    const player = createBansuriPlayer();
+    expect(player.getInstrument()).toBe('bansuri');
+
+    // Play bansuri first -> MonoSynth
+    await player.playSingleNote(440, 0.5);
+    expect(mockState.voiceCalls.mono.length).toBeGreaterThan(0);
+
+    // Switch to piano -> releases bansuri, plays PolySynth
+    const prevReleases = mockState.triggerReleaseCalls.length;
+    player.setInstrument('piano');
+    expect(player.getInstrument()).toBe('piano');
+    expect(mockState.triggerReleaseCalls.length).toBeGreaterThan(prevReleases);
+
+    await player.playSingleNote(523.25, 0.6);
+    expect(mockState.voiceCalls.poly.length).toBeGreaterThan(0);
+    expect(mockState.voiceCalls.poly[0]?.freq).toBe(523.25);
+
+    // Switch to recorder -> releases piano, plays FMSynth
+    player.setInstrument('recorder');
+    expect(player.getInstrument()).toBe('recorder');
+    expect(mockState.voiceCalls.polyReleaseAll).toBeGreaterThan(0);
+
+    await player.playSingleNote(587.33, 0.5);
+    expect(mockState.voiceCalls.fm.length).toBeGreaterThan(0);
+    expect(mockState.voiceCalls.fm[0]?.freq).toBe(587.33);
+
+    // Switch to guitar -> releases recorder, plays PluckSynth
+    player.setInstrument('guitar');
+    expect(player.getInstrument()).toBe('guitar');
+    expect(mockState.voiceCalls.fmRelease).toBeGreaterThan(0);
+
+    await player.playSingleNote(329.63, 0.7);
+    expect(mockState.voiceCalls.pluck.length).toBeGreaterThan(0);
+    expect(mockState.voiceCalls.pluck[0]?.freq).toBe(329.63);
+
+    // Switch back to bansuri -> releases guitar
+    player.setInstrument('bansuri');
+    expect(player.getInstrument()).toBe('bansuri');
+    expect(mockState.voiceCalls.pluckRelease).toBeGreaterThan(0);
+
+    player.dispose();
+  });
+
+  it('setTanpura() and setTaal() update cleanly without breaking section playback', async () => {
+    const player = createBansuriPlayer();
+
+    // Verify tanpura octave folding & just-intonation ratios
+    expect(foldTanpuraTonicFreq(1174.66)).toBeCloseTo(293.665, 2);
+    const paSaFreqs = getTanpuraStringFrequencies(523.25, 'pa_sa');
+    expect(paSaFreqs[1]).toBeCloseTo(261.625, 2);
+    expect(paSaFreqs[0]).toBeCloseTo(261.625 * 0.75, 2);
+    expect(paSaFreqs[3]).toBeCloseTo(261.625 * 0.5, 2);
+
+    // Enable Tanpura drone
+    player.setTanpura({
+      enabled: true,
+      tuning: 'pa_sa',
+      tonicFreq: 523.25,
+      volumeDb: -14,
+    });
+    expect(mockState.clockStartCalls.count).toBe(1);
+
+    // Simulate a Tanpura clock tick
+    mockState.clockCallbacks[0]?.(1.0);
+    expect(mockState.voiceCalls.synth.length).toBeGreaterThan(0);
+
+    // Configure Taal before starting section
+    player.setTaal({ taal: 'keherwa', volumeDb: -10 });
+
+    const notes = [makeResolvedNote('n1', 'S', 440, 0, 1)];
+    const onNoteStart = vi.fn();
+    await player.playSection(notes, 100, { onNoteStart });
+
+    // Taal repeat loop scheduled alongside section notes
+    const repeats = mockState.getRepeatEvents();
+    expect(repeats).toHaveLength(1);
+    repeats[0].callback(1.0); // beat 1: Dha (Dayan + Bayan)
+    repeats[0].callback(1.6); // beat 2: Ge (Bayan)
+    repeats[0].callback(2.2); // beat 3: Na (Dayan)
+    repeats[0].callback(2.8); // beat 4: Ti (Slap)
+    expect(mockState.voiceCalls.membrane.length).toBeGreaterThan(0);
+    expect(mockState.voiceCalls.noiseSynth.length).toBeGreaterThan(0);
+
+    // Section note still plays normally
+    const scheduled = mockState.getScheduledEvents();
+    scheduled[0].callback(1.0);
+    expect(onNoteStart).toHaveBeenCalledWith(notes[0], 0);
+
+    // Disable Taal and Tanpura cleanly
+    player.setTaal({ taal: 'off', volumeDb: -10 });
+    expect(mockState.getRepeatEvents()).toHaveLength(0);
+
+    player.setTanpura({
+      enabled: false,
+      tuning: 'ma_sa',
+      tonicFreq: 523.25,
+      volumeDb: -14,
+    });
+    expect(mockState.clockStopCalls.count).toBeGreaterThanOrEqual(1);
 
     player.dispose();
   });
