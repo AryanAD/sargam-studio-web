@@ -132,7 +132,19 @@ Rules:
 - Omit "ornament", "glideFrom", and "lyric" when not needed.`;
 
 export function getGeminiModel(): string {
-  return process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite';
+  return process.env.GEMINI_MODEL?.trim() || 'gemini-helium';
+}
+
+export function getModelFallbackChain(primaryModel = getGeminiModel()): string[] {
+  const seen = new Set<string>();
+  const chain: string[] = [];
+  for (const m of [primaryModel.trim(), 'gemini-helium', 'gemini-3.5-flash-lite']) {
+    if (m && !seen.has(m)) {
+      seen.add(m);
+      chain.push(m);
+    }
+  }
+  return chain;
 }
 
 function normalizeSwaraKey(raw: unknown, fallbackMidi?: number, tonicMidi = 62): SwaraKey {
@@ -169,10 +181,18 @@ function makeSlugId(title: string): string {
   return `ai-${slug || 'sargam'}-${Date.now().toString(36)}`;
 }
 
-function stripJsonFences(text: string): string {
+export function extractJsonText(text: string): string {
   const trimmed = text.trim();
-  const fenceMatch = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
-  return fenceMatch ? fenceMatch[1].trim() : trimmed;
+  const fenceMatch = /```(?:json)?\s*([\s\S]*?)\s*```/i.exec(trimmed);
+  if (fenceMatch) {
+    return fenceMatch[1].trim();
+  }
+  const firstBrace = trimmed.indexOf('{');
+  const lastBrace = trimmed.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    return trimmed.slice(firstBrace, lastBrace + 1).trim();
+  }
+  return trimmed;
 }
 
 export function normalizeGeminiResponse(
@@ -358,6 +378,8 @@ export function normalizeGeminiResponse(
 interface GeminiCallSuccess {
   ok: true;
   text: string;
+  modelUsed: string;
+  grounded: boolean;
 }
 
 interface GeminiCallFailure {
@@ -370,21 +392,32 @@ async function invokeGeminiGenerateContent(
   parts: Array<Record<string, unknown>>,
   apiKey: string,
   model: string,
+  options?: { useGoogleSearch?: boolean },
 ): Promise<GeminiCallSuccess | GeminiCallFailure> {
+  const useGoogleSearch = Boolean(options?.useGoogleSearch);
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+
+  const requestBody: Record<string, unknown> = {
+    contents: [{ role: 'user', parts }],
+    generationConfig: useGoogleSearch
+      ? { temperature: 0.2 }
+      : {
+          responseMimeType: 'application/json',
+          temperature: 0.2,
+        },
+  };
+
+  if (useGoogleSearch) {
+    requestBody.tools = [{ googleSearch: {} }];
+  }
+
   const resp = await fetch(endpoint, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       'x-goog-api-key': apiKey,
     },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts }],
-      generationConfig: {
-        responseMimeType: 'application/json',
-        temperature: 0.2,
-      },
-    }),
+    body: JSON.stringify(requestBody),
   });
 
   if (!resp.ok) {
@@ -403,10 +436,15 @@ async function invokeGeminiGenerateContent(
   const payload = (await resp.json()) as {
     candidates?: Array<{
       content?: { parts?: Array<{ text?: string }> };
+      groundingMetadata?: {
+        webSearchQueries?: unknown[];
+        groundingChunks?: unknown[];
+      };
     }>;
   };
 
-  const text = payload.candidates?.[0]?.content?.parts
+  const candidate = payload.candidates?.[0];
+  const text = candidate?.content?.parts
     ?.map((p) => (typeof p.text === 'string' ? p.text : ''))
     .join('')
     .trim();
@@ -415,7 +453,65 @@ async function invokeGeminiGenerateContent(
     throw new Error('Gemini returned an empty response. Please try again.');
   }
 
-  return { ok: true, text };
+  const grounding = candidate?.groundingMetadata;
+  const grounded = Boolean(
+    (Array.isArray(grounding?.webSearchQueries) && grounding.webSearchQueries.length > 0) ||
+      (Array.isArray(grounding?.groundingChunks) && grounding.groundingChunks.length > 0),
+  );
+
+  return { ok: true, text, modelUsed: model, grounded };
+}
+
+async function invokeWithFallbacks(
+  parts: Array<Record<string, unknown>>,
+  apiKey: string,
+  models: string[],
+  useGoogleSearch: boolean,
+  fallbackOn403 = true,
+): Promise<GeminiCallSuccess | GeminiCallFailure> {
+  let lastFailure: GeminiCallFailure = {
+    ok: false,
+    status: 502,
+    detail: ' (No Gemini models available)',
+  };
+
+  for (let i = 0; i < models.length; i++) {
+    const candidateModel = models[i];
+    const hasNextModel = i < models.length - 1;
+
+    let res = await invokeGeminiGenerateContent(parts, apiKey, candidateModel, {
+      useGoogleSearch,
+    });
+
+    if (!res.ok && useGoogleSearch && (res as GeminiCallFailure).status === 400) {
+      res = await invokeGeminiGenerateContent(parts, apiKey, candidateModel, {
+        useGoogleSearch: false,
+      });
+    }
+
+    if (res.ok) {
+      return res;
+    }
+
+    const fail = res as GeminiCallFailure;
+    lastFailure = fail;
+
+    if (fail.status === 401) {
+      return fail;
+    }
+
+    const canFallbackModel =
+      hasNextModel &&
+      (fail.status === 404 || fail.status === 429 || (fallbackOn403 && fail.status === 403));
+
+    if (canFallbackModel) {
+      continue;
+    }
+
+    return fail;
+  }
+
+  return lastFailure;
 }
 
 function throwGeminiHttpError(status: number, detail: string): never {
@@ -439,13 +535,18 @@ export async function generateSargamWithGemini(
     ? `Target bansuri scale: ${params.fluteName}.`
     : 'Target instrument: Hindustani Bansuri.';
 
+  const models = getModelFallbackChain(model);
   const parts: Array<Record<string, unknown>> = [];
   let fallbackTextPrompt: string | null = null;
   let usedMetadataFallback = false;
+  let useGoogleSearch = false;
+  let hasYouTubeFileData = false;
 
   if (params.mode === 'song_or_link') {
+    useGoogleSearch = true;
     const isYouTubeClip = params.sourcePlatform === 'youtube' && Boolean(params.sourceUrl);
     if (isYouTubeClip && params.sourceUrl) {
+      hasYouTubeFileData = true;
       const clipStart = Math.max(0, Math.floor(params.startSec ?? 0));
       const clipEnd = Math.max(clipStart + 5, Math.ceil(params.endSec ?? clipStart + 45));
       const clipLen = clipEnd - clipStart;
@@ -464,11 +565,12 @@ export async function generateSargamWithGemini(
 
       const prompt = [
         'You are an expert Hindustani classical & Bansuri musicologist and audio transcriber.',
-        `LISTEN DIRECTLY to the audio track in the attached YouTube clip of "${params.title}"${params.artist ? ` by ${params.artist}` : ''} from ${formatMmSs(clipStart)} to ${formatMmSs(clipEnd)} (${clipLen} seconds).`,
-        `Transcribe ONLY the actual foreground vocal, flute, or lead instrumental melody heard inside ${rangeText}. Do NOT invent notes from other parts of the song.`,
+        `FIRST, use Google Search to look up real, existing bansuri/flute Sargam notes, harmonium/piano Sargam notations, Western melody notes (C D E F G A B), or sheet music for "${params.title}"${params.artist ? ` by ${params.artist}` : ''}.`,
+        `ALSO listen directly to the attached YouTube clip from ${formatMmSs(clipStart)} to ${formatMmSs(clipEnd)} (${clipLen} seconds) and align the real melody notes to ONLY the foreground vocal, flute, or lead instrumental melody heard inside ${rangeText}.`,
+        'If verified Sargam or Western melody notes are found via Google Search, faithfully preserve and convert those real notes into exact swaraKey values relative to the tonic Sa — NEVER invent random filler notes.',
         `Break this ${clipLen}-second clip into 1 to 3 consecutive timestamped phrase sections (e.g., "1. ${formatMmSs(clipStart)}–..." covering ~10–25 seconds each) with numeric startSec and endSec matching the exact video timestamps.`,
-        'Every section MUST contain a complete, continuous, recognizable melodic phrase of 10 to 28 notes matching the real rhythm and pitch contour heard — NEVER output tiny 2–4 note fragments.',
-        `Include "(${rangeText})" in the title only if helpful, or keep the clean song title "${params.title}".`,
+        'Every section MUST contain a complete, continuous, recognizable melodic phrase of 10 to 28 notes matching the real rhythm and pitch contour — NEVER output tiny 2–4 note fragments.',
+        `Keep the clean song title "${params.title}".`,
         fluteNote,
         DIFFICULTY_GUIDANCE[params.difficulty],
         SCHEMA_PROMPT,
@@ -480,7 +582,9 @@ export async function generateSargamWithGemini(
 
       fallbackTextPrompt = [
         'You are an expert Hindustani classical & Bansuri musicologist.',
-        `Create a musically accurate Indian Sargam practice chart for the song: "${params.title}"${params.artist ? ` by ${params.artist}` : ''}, focusing specifically on the section around ${rangeText} (${clipLen} seconds).`,
+        `FIRST, use Google Search to look up real, existing bansuri/flute Sargam notes, harmonium/piano Sargam notations, Western melody notes (C D E F G A B), or sheet music for "${params.title}"${params.artist ? ` by ${params.artist}` : ''}.`,
+        `Create a musically accurate Indian Sargam practice chart for "${params.title}"${params.artist ? ` by ${params.artist}` : ''}, focusing specifically on the iconic motif / section around ${rangeText} (${clipLen} seconds).`,
+        'Faithfully preserve and convert the real melody notes found via Google Search into exact swaraKey tokens relative to the song tonic Sa — NEVER invent random filler notes.',
         `Break the arrangement into 1 to 3 consecutive sections labeled with timestamps in ${rangeText} (with numeric startSec/endSec), each containing 10 to 24 continuous playable notes matching the song's authentic melody.`,
         fluteNote,
         DIFFICULTY_GUIDANCE[params.difficulty],
@@ -491,9 +595,11 @@ export async function generateSargamWithGemini(
     } else {
       const prompt = [
         'You are an expert Hindustani classical & Bansuri musicologist.',
-        `Create a complete, musically accurate multi-section Indian Sargam practice chart for the song: "${params.title}"${params.artist ? ` by ${params.artist}` : ''}.`,
+        `FIRST, use Google Search to look up real, existing bansuri/flute Sargam notes, harmonium/piano Sargam notations, Western melody notes (C D E F G A B), or sheet music for "${params.title}"${params.artist ? ` by ${params.artist}` : ''}.`,
+        `Create a complete, musically accurate multi-section Indian Sargam practice chart for "${params.title}"${params.artist ? ` by ${params.artist}` : ''}.`,
         params.sourceUrl ? `Reference link: ${params.sourceUrl}` : '',
-        'Include 2 to 4 clearly labeled recognizable sections (e.g. Intro, Verse/Sthayi, Chorus/Hook), each with 10 to 24 continuous playable notes.',
+        'Faithfully preserve and convert real melody notes found via Google Search into exact swaraKey tokens relative to the song tonic Sa — NEVER invent random filler notes.',
+        'Include 2 to 4 clearly labeled recognizable sections (e.g. Main Hook / Intro, Verse / Sthayi, Chorus / Antara), each with 10 to 24 continuous playable notes.',
         fluteNote,
         DIFFICULTY_GUIDANCE[params.difficulty],
         SCHEMA_PROMPT,
@@ -530,13 +636,25 @@ export async function generateSargamWithGemini(
     });
   }
 
-  let result = await invokeGeminiGenerateContent(parts, apiKey, model);
+  let result = await invokeWithFallbacks(
+    parts,
+    apiKey,
+    models,
+    useGoogleSearch,
+    !hasYouTubeFileData,
+  );
 
   if (!result.ok && fallbackTextPrompt) {
     const { status } = result as GeminiCallFailure;
     if (status === 400 || status === 403 || status === 404) {
       usedMetadataFallback = true;
-      result = await invokeGeminiGenerateContent([{ text: fallbackTextPrompt }], apiKey, model);
+      result = await invokeWithFallbacks(
+        [{ text: fallbackTextPrompt }],
+        apiKey,
+        models,
+        true,
+        true,
+      );
     }
   }
 
@@ -547,16 +665,26 @@ export async function generateSargamWithGemini(
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(stripJsonFences(result.text));
+    parsed = JSON.parse(extractJsonText(result.text));
   } catch {
     throw new Error('Gemini returned malformed JSON. Please try again.');
   }
 
   const doc = normalizeGeminiResponse(parsed, params);
-  if (usedMetadataFallback && doc.sections[0]) {
-    const note =
-      'Direct YouTube audio was restricted on this track, so notes were arranged from song metadata (try a standard public YouTube video or Upload Audio for direct audio listening).';
-    doc.sections[0].tip = doc.sections[0].tip ? `${doc.sections[0].tip} · ${note}` : note;
+  if (doc.sections[0]) {
+    const notes: string[] = [];
+    if (usedMetadataFallback) {
+      notes.push(
+        'Direct YouTube audio was restricted on this track, so notes were arranged from song metadata (try a standard public YouTube video or Upload Audio for direct audio listening).',
+      );
+    }
+    if (result.grounded) {
+      notes.push(`Web-grounded via Google Search (${result.modelUsed}).`);
+    } else {
+      notes.push(`Model: ${result.modelUsed}.`);
+    }
+    const suffix = notes.join(' · ');
+    doc.sections[0].tip = doc.sections[0].tip ? `${doc.sections[0].tip} · ${suffix}` : suffix;
   }
   return doc;
 }

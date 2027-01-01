@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { validateSongDocument } from '../../src/music/validator';
 import { applyCors, resetRateLimiter, type ApiRequest, type ApiResponse } from '../_cors.js';
-import { normalizeGeminiResponse } from '../_gemini.js';
+import { extractJsonText, normalizeGeminiResponse } from '../_gemini.js';
 import { resolveSongMetadata } from '../_oembed.js';
 import healthHandler from '../health.js';
 import transcribeHandler from '../transcribe.js';
@@ -532,8 +532,8 @@ describe('POST /api/transcribe', () => {
     expect(doc.sections[0].tip).toMatch(/restricted on this track/i);
   });
 
-  it('still surfaces API key rejection error when text-only call itself fails with 403', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+  it('still surfaces API key rejection error when text-only call itself fails with 403 across fallback models', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
       new Response(
         JSON.stringify({ error: { message: 'API key not valid' } }),
         { status: 403, headers: { 'Content-Type': 'application/json' } },
@@ -556,6 +556,134 @@ describe('POST /api/transcribe', () => {
 
     expect(mock.statusCode).toBe(502);
     expect(JSON.stringify(mock.jsonBody)).toMatch(/GEMINI_API_KEY/i);
+  });
+
+  it('enables Google Search grounding on song_or_link, extracts prose-wrapped JSON, and annotates tip', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: `Here are the verified Sargam notes:\n\`\`\`json\n${JSON.stringify(SAMPLE_GEMINI_PAYLOAD)}\n\`\`\`\nEnjoy practicing!`,
+                  },
+                ],
+              },
+              groundingMetadata: {
+                webSearchQueries: ['The Mountain Gorillaz flute sargam notes'],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const mock = createMockResponse();
+    await transcribeHandler(
+      {
+        method: 'POST',
+        headers: { 'x-forwarded-for': '203.0.113.79' },
+        body: {
+          mode: 'song_or_link',
+          input: 'The Mountain by Gorillaz',
+          difficulty: 'beginner',
+        },
+      },
+      mock.res,
+    );
+
+    expect(mock.statusCode).toBe(200);
+    const [url, init] = fetchSpy.mock.calls[0];
+    expect(String(url)).toContain('/models/gemini-helium:generateContent');
+    const parsedReq = JSON.parse(String(init?.body)) as {
+      tools?: Array<{ googleSearch?: Record<string, never> }>;
+      generationConfig?: { responseMimeType?: string };
+    };
+    expect(parsedReq.tools).toEqual([{ googleSearch: {} }]);
+    expect(parsedReq.generationConfig?.responseMimeType).toBeUndefined();
+
+    const doc = validateSongDocument(mock.jsonBody);
+    expect(doc.sections[0].tip).toMatch(/Google Search/i);
+    expect(doc.sections[0].tip).toMatch(/gemini-helium/i);
+  });
+
+  it('falls back from gemini-helium to gemini-3.5-flash-lite on 404 or 429', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ error: { message: 'Model not found' } }),
+          { status: 404, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(makeGeminiHttpResponse(SAMPLE_GEMINI_PAYLOAD));
+
+    const mock = createMockResponse();
+    await transcribeHandler(
+      {
+        method: 'POST',
+        headers: { 'x-forwarded-for': '203.0.113.80' },
+        body: {
+          mode: 'song_or_link',
+          input: 'The Mountain by Gorillaz',
+          difficulty: 'beginner',
+        },
+      },
+      mock.res,
+    );
+
+    expect(mock.statusCode).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(String(fetchSpy.mock.calls[0][0])).toContain('/models/gemini-helium:generateContent');
+    expect(String(fetchSpy.mock.calls[1][0])).toContain(
+      '/models/gemini-3.5-flash-lite:generateContent',
+    );
+    const doc = validateSongDocument(mock.jsonBody);
+    expect(doc.sections[0].tip).toMatch(/gemini-3\.5-flash-lite/i);
+  });
+
+  it('retries without Google Search tools if a model rejects tools with HTTP 400', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ error: { message: 'googleSearch tool unsupported' } }),
+          { status: 400, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(makeGeminiHttpResponse(SAMPLE_GEMINI_PAYLOAD));
+
+    const mock = createMockResponse();
+    await transcribeHandler(
+      {
+        method: 'POST',
+        headers: { 'x-forwarded-for': '203.0.113.81' },
+        body: {
+          mode: 'song_or_link',
+          input: 'Kesariya',
+          difficulty: 'beginner',
+        },
+      },
+      mock.res,
+    );
+
+    expect(mock.statusCode).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    const retryBody = JSON.parse(String(fetchSpy.mock.calls[1][1]?.body)) as {
+      tools?: unknown;
+      generationConfig?: { responseMimeType?: string };
+    };
+    expect(retryBody.tools).toBeUndefined();
+    expect(retryBody.generationConfig?.responseMimeType).toBe('application/json');
+  });
+
+  it('extractJsonText strips prose around raw JSON objects without fences', () => {
+    expect(extractJsonText('Sure! Here is JSON:\n{"a":1,"b":{"c":2}}\nHope that helps.')).toBe(
+      '{"a":1,"b":{"c":2}}',
+    );
   });
 });
 
