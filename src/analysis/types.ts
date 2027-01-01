@@ -22,12 +22,3 @@ export interface ParsedSongLink {
   videoOrTrackId?: string;
   normalizedUrl?: string;
 }
-
-export interface GeminiGenerateOptions {
-  apiKey: string;
-  input: string;
-  parsedLink?: ParsedSongLink;
-  audioBlob?: Blob;
-  difficulty: DifficultyLevel;
-  fluteName?: string;
-}

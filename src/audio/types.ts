@@ -39,6 +39,8 @@ export interface BansuriPlayerAPI {
   getInstrument(): InstrumentKind;
   setTanpura(options: TanpuraSettings): void;
   setTaal(options: TaalSettings): void;
+  getSamplesLoading?(): boolean;
+  onSamplesLoadingChange?(listener: (loading: boolean) => void): () => void;
   stop(): void;
   dispose(): void;
 }

@@ -60,11 +60,37 @@ export function createBansuriPlayer(): BansuriPlayerAPI {
   let playbackGeneration = 0;
   let disposed = false;
   let activeInstrument: InstrumentKind = 'bansuri';
+  const loadingListeners = new Set<(loading: boolean) => void>();
+
+  const getSamplesLoading = (): boolean => {
+    const activeVoice = voices[activeInstrument];
+    return Boolean(activeVoice?.isLoading?.());
+  };
+
+  const notifyLoadingChange = (): void => {
+    const isLoading = getSamplesLoading();
+    for (const listener of loadingListeners) {
+      listener(isLoading);
+    }
+  };
+
+  const onSamplesLoadingChange = (
+    listener: (loading: boolean) => void,
+  ): (() => void) => {
+    loadingListeners.add(listener);
+    return () => {
+      loadingListeners.delete(listener);
+    };
+  };
 
   const getActiveVoice = (): InstrumentVoice => {
     let voice = voices[activeInstrument];
     if (!voice) {
-      voice = createInstrumentVoice(activeInstrument);
+      voice = createInstrumentVoice(activeInstrument, {
+        onLoadingChange: () => {
+          notifyLoadingChange();
+        },
+      });
       voices[activeInstrument] = voice;
     }
     return voice;
@@ -254,6 +280,7 @@ export function createBansuriPlayer(): BansuriPlayerAPI {
     if (instrument === activeInstrument) return;
     voices[activeInstrument]?.releaseAll();
     activeInstrument = instrument;
+    notifyLoadingChange();
   };
 
   const getInstrument = (): InstrumentKind => activeInstrument;
@@ -299,6 +326,7 @@ export function createBansuriPlayer(): BansuriPlayerAPI {
 
     taalEngine?.dispose();
     taalEngine = null;
+    loadingListeners.clear();
   };
 
   return {
@@ -310,6 +338,8 @@ export function createBansuriPlayer(): BansuriPlayerAPI {
     getInstrument,
     setTanpura,
     setTaal,
+    getSamplesLoading,
+    onSamplesLoadingChange,
     stop,
     dispose,
   };

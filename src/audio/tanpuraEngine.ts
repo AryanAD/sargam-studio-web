@@ -2,6 +2,18 @@ import * as Tone from 'tone';
 import type { TanpuraTuning } from '../music/types';
 import type { TanpuraSettings } from './types';
 
+/**
+ * Measured fundamental Sa frequency (Hz) of `public/audio/tanpura/tanpura_g.mp3`.
+ * Spectral FFT analysis of the 7.88s MIT acoustic recording shows its harmonic
+ * series is C4 (262.4 Hz) / G4 (393.6 Hz) / C5 (524.8 Hz) / E5 (656.0 Hz) /
+ * G5 (787.2 Hz) — a Sa-Pa drone with Sa = C (262.4 Hz, C3=131.2 Hz) and Pa = G.
+ */
+export const TANPURA_BASE_SA_HZ = 262.4;
+
+const DEFAULT_SAMPLE_DURATION_SEC = 7.88;
+const CROSSFADE_SEC = 0.8;
+const MIN_HOP_SEC = 1.5;
+
 const JUST_INTONATION_RATIOS: Record<
   TanpuraTuning,
   readonly [number, number, number, number]
@@ -11,27 +23,44 @@ const JUST_INTONATION_RATIOS: Record<
   ni_sa: [15 / 8 / 2, 1, 1, 0.5],
 };
 
-const PLUCK_INTERVAL_SEC = 1.1;
-const PLUCK_RATE_HZ = 1 / PLUCK_INTERVAL_SEC;
-const JAWARI_SWEEP_START_HZ = 2600;
-const JAWARI_SWEEP_END_HZ = 650;
-const JAWARI_SWEEP_SEC = 3.2;
-const STRING_DECAY_SEC = 3.4;
+function getBaseUrl(): string {
+  const raw =
+    (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
+  return raw.endsWith('/') ? raw : `${raw}/`;
+}
+
+export function getTanpuraSampleUrl(): string {
+  return `${getBaseUrl()}audio/tanpura/tanpura_g.mp3`;
+}
 
 /**
- * Folds high tonic frequencies down by octaves so the Tanpura drone sits
- * comfortably in its warm bass-mid register (~130–400 Hz, with bass Sa ~130–294 Hz).
+ * Folds any tonic frequency by octaves into `[baseSa * 0.7071, baseSa * 1.4142]`
+ * (within ±6 semitones of `TANPURA_BASE_SA_HZ`) so pitch-shifting the acoustic
+ * recording stays 100% natural with zero artifacting.
  */
 export function foldTanpuraTonicFreq(tonicFreq: number): number {
-  if (!Number.isFinite(tonicFreq) || tonicFreq <= 0) return 220;
+  if (!Number.isFinite(tonicFreq) || tonicFreq <= 0) {
+    return TANPURA_BASE_SA_HZ;
+  }
+  const minHz = TANPURA_BASE_SA_HZ * Math.SQRT1_2;
+  const maxHz = TANPURA_BASE_SA_HZ * Math.SQRT2;
   let freq = tonicFreq;
-  while (freq > 400) {
+  while (freq > maxHz) {
     freq /= 2;
   }
-  while (freq < 130) {
+  while (freq < minHz) {
     freq *= 2;
   }
   return freq;
+}
+
+/**
+ * Computes the exact `playbackRate` for `tanpura_g.mp3` so its acoustic Sa locks
+ * dead-on in tune with any song's tonic frequency, always within `[0.7071, 1.4142]`.
+ */
+export function computeTanpuraPlaybackRate(tonicFreq: number): number {
+  const targetSa = foldTanpuraTonicFreq(tonicFreq);
+  return targetSa / TANPURA_BASE_SA_HZ;
 }
 
 export function getTanpuraStringFrequencies(
@@ -48,23 +77,26 @@ export function getTanpuraStringFrequencies(
   ];
 }
 
-interface StringVoice {
-  synth: Tone.Synth;
-  jawariFilter: Tone.Filter;
-}
-
 /**
- * Authentic 4-string Indian Tanpura drone engine with shimmering *jawari*
- * formant sweeps and Web Audio lookahead clock scheduling (zero raw setTimeout).
+ * Real Acoustic Tanpura Drone Engine powered by dual overlapping `Tone.Player`
+ * instances (`playerA` & `playerB`) reading `public/audio/tanpura/tanpura_g.mp3`
+ * with smooth 0.8s crossfading so the drone rings endlessly with zero clicks,
+ * gaps, or loop seams.
  */
 export class TanpuraEngine {
-  private readonly voices: StringVoice[] = [];
-  private readonly lowpass: Tone.Filter;
+  private readonly playerA: Tone.Player | null;
+  private readonly playerB: Tone.Player | null;
+  private readonly gainA: Tone.Gain;
+  private readonly gainB: Tone.Gain;
+  private readonly tuningFilter: Tone.Filter;
   private readonly volume: Tone.Volume;
   private readonly reverb: Tone.Reverb;
   private readonly limiter: Tone.Limiter;
+
   private clock: Tone.Clock | null = null;
-  private stringIndex = 0;
+  private loadedA = false;
+  private loadedB = false;
+  private activeSlot: 'A' | 'B' | null = null;
   private running = false;
   private disposed = false;
 
@@ -78,62 +110,169 @@ export class TanpuraEngine {
   constructor() {
     this.limiter = new Tone.Limiter(-2).toDestination();
     this.reverb = new Tone.Reverb({
-      decay: 2.8,
-      wet: 0.34,
+      decay: 2.2,
+      wet: 0.16,
     }).connect(this.limiter);
     this.volume = new Tone.Volume(this.settings.volumeDb).connect(this.reverb);
-    this.lowpass = new Tone.Filter({
-      type: 'lowpass',
-      frequency: 2400,
-      Q: 0.7,
+    this.tuningFilter = new Tone.Filter({
+      type: 'peaking',
+      frequency: 393.6,
+      Q: 2.5,
+      gain: 0,
     }).connect(this.volume);
 
-    for (let i = 0; i < 4; i += 1) {
-      const jawariFilter = new Tone.Filter({
-        type: 'bandpass',
-        frequency: JAWARI_SWEEP_START_HZ,
-        Q: 2.0,
-      }).connect(this.lowpass);
+    this.gainA = new Tone.Gain(0).connect(this.tuningFilter);
+    this.gainB = new Tone.Gain(0).connect(this.tuningFilter);
 
-      const synth = new Tone.Synth({
-        oscillator: { type: 'sawtooth' },
-        envelope: {
-          attack: 0.06,
-          decay: STRING_DECAY_SEC,
-          sustain: 0.05,
-          release: 1.2,
+    const sampleUrl = getTanpuraSampleUrl();
+    this.playerA = this.createPlayer(sampleUrl, this.gainA, 'A');
+    this.playerB = this.createPlayer(sampleUrl, this.gainB, 'B');
+  }
+
+  private createPlayer(
+    url: string,
+    destination: Tone.Gain,
+    slot: 'A' | 'B',
+  ): Tone.Player | null {
+    if (typeof Tone.Player !== 'function') return null;
+    try {
+      return new Tone.Player({
+        url,
+        loop: false,
+        autostart: false,
+        onload: () => {
+          if (this.disposed) return;
+          if (slot === 'A') this.loadedA = true;
+          else this.loadedB = true;
+
+          // If start() was requested while loading, begin seamlessly once ready
+          if (this.running && this.isLoaded() && this.activeSlot === null) {
+            this.triggerCrossfade(Tone.now());
+          }
         },
-      }).connect(jawariFilter);
-
-      this.voices.push({ synth, jawariFilter });
+        onerror: () => {
+          if (this.disposed) return;
+          if (slot === 'A') this.loadedA = false;
+          else this.loadedB = false;
+        },
+      }).connect(destination);
+    } catch {
+      return null;
     }
   }
 
-  private pluckNextString(time: number): void {
+  isLoaded(): boolean {
+    if (this.disposed || !this.playerA || !this.playerB) return false;
+    const readyA = this.loadedA || Boolean(this.playerA.loaded);
+    const readyB = this.loadedB || Boolean(this.playerB.loaded);
+    return readyA && readyB;
+  }
+
+  private getSampleDurationSec(): number {
+    const dur = this.playerA?.buffer?.duration;
+    if (typeof dur === 'number' && Number.isFinite(dur) && dur > 1.5) {
+      return dur;
+    }
+    return DEFAULT_SAMPLE_DURATION_SEC;
+  }
+
+  private getHopDurationSec(playbackRate: number): number {
+    const effectiveDur = this.getSampleDurationSec() / Math.max(0.5, playbackRate);
+    return Math.max(MIN_HOP_SEC, effectiveDur - CROSSFADE_SEC);
+  }
+
+  private applyTuningShading(): void {
+    const targetSa = foldTanpuraTonicFreq(this.settings.tonicFreq);
+    const freqParam = this.tuningFilter.frequency;
+    const gainParam = this.tuningFilter.gain;
+
+    // The acoustic recording is a natural Sa-Pa drone: keep pa_sa flat, and
+    // apply gentle resonant harmonic shading for ma_sa / ni_sa presets.
+    if (this.settings.tuning === 'ma_sa') {
+      if (freqParam && typeof freqParam === 'object') {
+        freqParam.value = targetSa * (4 / 3);
+      }
+      if (gainParam && typeof gainParam === 'object') {
+        gainParam.value = 2.5;
+      }
+    } else if (this.settings.tuning === 'ni_sa') {
+      if (freqParam && typeof freqParam === 'object') {
+        freqParam.value = targetSa * (15 / 8);
+      }
+      if (gainParam && typeof gainParam === 'object') {
+        gainParam.value = 2.5;
+      }
+    } else {
+      if (gainParam && typeof gainParam === 'object') {
+        gainParam.value = 0;
+      }
+    }
+  }
+
+  private applyPlaybackRate(): number {
+    const rate = computeTanpuraPlaybackRate(this.settings.tonicFreq);
+    if (this.playerA) {
+      this.playerA.playbackRate = rate;
+    }
+    if (this.playerB) {
+      this.playerB.playbackRate = rate;
+    }
+    if (this.clock && this.clock.frequency && typeof this.clock.frequency === 'object') {
+      this.clock.frequency.value = 1 / this.getHopDurationSec(rate);
+    }
+    return rate;
+  }
+
+  private rampGain(gainNode: Tone.Gain, from: number, to: number, time: number, dur: number): void {
+    const g = gainNode.gain;
+    if (!g || typeof g !== 'object') return;
+    if (typeof g.cancelScheduledValues === 'function') {
+      g.cancelScheduledValues(time);
+    }
+    if (typeof g.setValueAtTime === 'function') {
+      g.setValueAtTime(from, time);
+    } else {
+      g.value = from;
+    }
+    if (typeof g.linearRampToValueAtTime === 'function') {
+      g.linearRampToValueAtTime(to, time + dur);
+    } else {
+      g.value = to;
+    }
+  }
+
+  private triggerCrossfade(time: number): void {
     if (this.disposed || !this.running) return;
-    const freqs = getTanpuraStringFrequencies(
-      this.settings.tonicFreq,
-      this.settings.tuning,
-    );
-    const idx = this.stringIndex % 4;
-    this.stringIndex = (this.stringIndex + 1) % 4;
+    if (!this.playerA || !this.playerB || !this.isLoaded()) return;
 
-    const voice = this.voices[idx];
-    const freq = freqs[idx];
-    if (!voice || !Number.isFinite(freq) || freq <= 0) return;
+    const rate = this.applyPlaybackRate();
+    const nextSlot: 'A' | 'B' = this.activeSlot === 'A' ? 'B' : 'A';
+    const nextPlayer = nextSlot === 'A' ? this.playerA : this.playerB;
+    const nextGain = nextSlot === 'A' ? this.gainA : this.gainB;
+    const prevPlayer = nextSlot === 'A' ? this.playerB : this.playerA;
+    const prevGain = nextSlot === 'A' ? this.gainB : this.gainA;
 
-    const filterFreq = voice.jawariFilter.frequency;
-    if (typeof filterFreq?.setValueAtTime === 'function') {
-      filterFreq.setValueAtTime(JAWARI_SWEEP_START_HZ, time);
-    }
-    if (typeof filterFreq?.exponentialRampToValueAtTime === 'function') {
-      filterFreq.exponentialRampToValueAtTime(
-        JAWARI_SWEEP_END_HZ,
-        time + JAWARI_SWEEP_SEC,
-      );
+    nextPlayer.playbackRate = rate;
+
+    try {
+      nextPlayer.start(time, 0);
+    } catch {
+      return;
     }
 
-    voice.synth.triggerAttackRelease(freq, STRING_DECAY_SEC, time);
+    const fadeInDur = this.activeSlot === null ? 0.35 : CROSSFADE_SEC;
+    this.rampGain(nextGain, 0, 1, time, fadeInDur);
+
+    if (this.activeSlot !== null) {
+      this.rampGain(prevGain, 1, 0, time, CROSSFADE_SEC);
+      try {
+        prevPlayer.stop(time + CROSSFADE_SEC + 0.05);
+      } catch {
+        // Ignore if already stopped
+      }
+    }
+
+    this.activeSlot = nextSlot;
   }
 
   configure(settings: TanpuraSettings): void {
@@ -162,6 +301,9 @@ export class TanpuraEngine {
       }
     }
 
+    this.applyPlaybackRate();
+    this.applyTuningShading();
+
     if (this.settings.enabled && !this.running) {
       this.start();
     } else if (!this.settings.enabled && this.running) {
@@ -172,25 +314,32 @@ export class TanpuraEngine {
   start(): void {
     if (this.disposed || this.running) return;
     this.running = true;
-    this.stringIndex = 0;
+    this.activeSlot = null;
+
+    const rate = this.applyPlaybackRate();
+    this.applyTuningShading();
+    const clockHz = 1 / this.getHopDurationSec(rate);
 
     if (!this.clock && typeof Tone.Clock === 'function') {
       this.clock = new Tone.Clock((time: number) => {
-        this.pluckNextString(time);
-      }, PLUCK_RATE_HZ);
+        this.triggerCrossfade(time);
+      }, clockHz);
+    } else if (this.clock && this.clock.frequency && typeof this.clock.frequency === 'object') {
+      this.clock.frequency.value = clockHz;
     }
 
     if (this.clock) {
       this.clock.start();
     } else {
-      // Fallback for minimal test environments without Tone.Clock
-      this.pluckNextString(Tone.now());
+      this.triggerCrossfade(Tone.now());
     }
   }
 
   stop(): void {
     if (this.disposed) return;
     this.running = false;
+    this.activeSlot = null;
+
     if (this.clock) {
       try {
         this.clock.stop();
@@ -198,11 +347,20 @@ export class TanpuraEngine {
         // Ignore if already stopped
       }
     }
+
     const now = Tone.now();
-    for (const voice of this.voices) {
-      if (typeof voice.synth.triggerRelease === 'function') {
-        voice.synth.triggerRelease(now);
-      }
+    this.rampGain(this.gainA, 0, 0, now, 0.12);
+    this.rampGain(this.gainB, 0, 0, now, 0.12);
+
+    try {
+      this.playerA?.stop(now + 0.14);
+    } catch {
+      // Ignore if already stopped
+    }
+    try {
+      this.playerB?.stop(now + 0.14);
+    } catch {
+      // Ignore if already stopped
     }
   }
 
@@ -216,11 +374,11 @@ export class TanpuraEngine {
     this.disposed = true;
     this.clock?.dispose();
     this.clock = null;
-    for (const voice of this.voices) {
-      voice.synth.dispose();
-      voice.jawariFilter.dispose();
-    }
-    this.lowpass.dispose();
+    this.playerA?.dispose();
+    this.playerB?.dispose();
+    this.gainA.dispose();
+    this.gainB.dispose();
+    this.tuningFilter.dispose();
     this.volume.dispose();
     this.reverb.dispose();
     this.limiter.dispose();

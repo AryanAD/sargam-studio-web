@@ -8,9 +8,15 @@ import type {
   SwaraKey,
 } from '../music/types';
 import { validateSongDocument } from '../music/validator';
+import {
+  TARGET_DSP_SAMPLE_RATE,
+  computeSalienceMatrix,
+  extractCenterLead,
+  separateHarmonic,
+} from './dspCore';
 import type { TranscribeOptions } from './types';
+import { trackMelodyViterbi } from './viterbiTracker';
 
-const TARGET_SAMPLE_RATE = 22050;
 const WINDOW_SIZE = 2048;
 const HOP_SIZE = 512;
 const MIN_FREQ_HZ = 80;
@@ -35,15 +41,59 @@ const PITCH_CLASS_NAMES = [
   'B',
 ] as const;
 
-// Krumhansl-Schmuckler key profiles
-const MAJOR_PROFILE = [
-  6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88,
-] as const;
-const MINOR_PROFILE = [
-  6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17,
+interface ThaatProfile {
+  id: 'bilawal' | 'asavari' | 'kalyan' | 'bhairavi' | 'kafi';
+  labelSuffix: string;
+  ragaHint: string;
+  weights: readonly number[];
+  /** Gentle prior so Bilawal wins neutral ties (e.g. S-R-G-P without Ma) */
+  tieBreakPrior: number;
+}
+
+const THAAT_PROFILES: readonly ThaatProfile[] = [
+  {
+    id: 'bilawal',
+    labelSuffix: 'Major (Bilawal)',
+    ragaHint: 'Bilawal Thaat',
+    // Krumhansl-Schmuckler Major: S R G m P D N
+    weights: [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88],
+    tieBreakPrior: 0.015,
+  },
+  {
+    id: 'asavari',
+    labelSuffix: 'Minor (Asavari)',
+    ragaHint: 'Asavari Thaat',
+    // Krumhansl-Schmuckler Minor: S R g m P d n
+    weights: [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17],
+    tieBreakPrior: 0.008,
+  },
+  {
+    id: 'kalyan',
+    labelSuffix: 'Kalyan (Tivra Ma)',
+    ragaHint: 'Kalyan Thaat',
+    // Lydian / Kalyan: S R G M P D N (strong Tivra Ma at +6, weak Shuddha Ma at +5)
+    weights: [6.35, 2.23, 3.48, 2.33, 4.38, 2.35, 4.55, 5.19, 2.39, 3.66, 2.29, 3.15],
+    tieBreakPrior: 0,
+  },
+  {
+    id: 'bhairavi',
+    labelSuffix: 'Bhairavi (Komal r-g-d-n)',
+    ragaHint: 'Bhairavi Thaat',
+    // Phrygian / Bhairavi: S r g m P d n
+    weights: [6.33, 4.35, 2.35, 4.95, 2.45, 3.85, 2.3, 4.8, 4.15, 2.4, 3.65, 2.35],
+    tieBreakPrior: 0,
+  },
+  {
+    id: 'kafi',
+    labelSuffix: 'Kafi (Komal g-n)',
+    ragaHint: 'Kafi Thaat',
+    // Dorian / Kafi: S R g m P D n
+    weights: [6.33, 2.4, 3.65, 5.1, 2.45, 3.85, 2.35, 4.95, 2.45, 4.15, 3.75, 2.5],
+    tieBreakPrior: 0,
+  },
 ] as const;
 
-const SUPPORTED_AUDIO_EXTENSIONS = /\.(mp3|wav|m4a|flac|ogg)$/i;
+const SUPPORTED_AUDIO_EXTENSIONS = /\.(mp3|wav|m4a|flac|ogg|webm)$/i;
 
 interface FramePitch {
   timeSec: number;
@@ -59,6 +109,10 @@ interface RawNote {
   glideFromMidi?: number;
 }
 
+function yieldToEventLoop(): Promise<void> {
+  return new Promise<void>((resolve) => setTimeout(resolve, 0));
+}
+
 function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
@@ -69,37 +123,56 @@ function freqToMidi(freq: number): number {
   return 69 + 12 * Math.log2(freq / 440);
 }
 
-function mixToMonoAndResample(
+function sliceMonoAndResample(
   audioBuffer: AudioBuffer,
-  maxDurationSec: number,
+  startSec = 0,
+  endSec?: number,
+  maxDurationSec = 180,
 ): { samples: Float32Array; sampleRate: number } {
   const srcRate = audioBuffer.sampleRate;
-  const maxSrcSamples = Math.min(
-    audioBuffer.length,
-    Math.max(1, Math.floor(maxDurationSec * srcRate)),
-  );
-  const numChannels = Math.max(1, audioBuffer.numberOfChannels);
+  const safeStart = Math.max(0, Number.isFinite(startSec) ? startSec : 0);
+  const rawEnd =
+    endSec !== undefined && Number.isFinite(endSec)
+      ? Math.min(audioBuffer.duration, Math.max(safeStart, endSec))
+      : audioBuffer.duration;
+  const safeEnd = Math.min(rawEnd, safeStart + Math.max(1, maxDurationSec));
 
-  const mono = new Float32Array(maxSrcSamples);
+  const startIdx = Math.min(audioBuffer.length, Math.floor(safeStart * srcRate));
+  const endIdx = Math.min(
+    audioBuffer.length,
+    Math.max(startIdx, Math.floor(safeEnd * srcRate)),
+  );
+  const sliceLen = endIdx - startIdx;
+
+  if (sliceLen <= 0) {
+    return {
+      samples: new Float32Array(0),
+      sampleRate: Math.min(srcRate, TARGET_DSP_SAMPLE_RATE),
+    };
+  }
+
+  const numChannels = Math.max(1, audioBuffer.numberOfChannels);
+  const mono = new Float32Array(sliceLen);
+  const scale = 1 / numChannels;
+
   for (let ch = 0; ch < numChannels; ch++) {
     const channelData = audioBuffer.getChannelData(ch);
-    const scale = 1 / numChannels;
-    for (let i = 0; i < maxSrcSamples; i++) {
-      mono[i] += channelData[i] * scale;
+    for (let i = 0; i < sliceLen; i++) {
+      mono[i] += channelData[startIdx + i] * scale;
     }
   }
 
-  if (srcRate <= TARGET_SAMPLE_RATE + 500) {
+  if (srcRate <= TARGET_DSP_SAMPLE_RATE + 500) {
     return { samples: mono, sampleRate: srcRate };
   }
 
-  const ratio = srcRate / TARGET_SAMPLE_RATE;
-  const outLength = Math.max(1, Math.floor(maxSrcSamples / ratio));
+  const ratio = srcRate / TARGET_DSP_SAMPLE_RATE;
+  const outLength = Math.max(1, Math.floor(sliceLen / ratio));
   const resampled = new Float32Array(outLength);
 
   for (let i = 0; i < outLength; i++) {
     const start = Math.floor(i * ratio);
-    const end = Math.min(maxSrcSamples, Math.max(start + 1, Math.floor((i + 1) * ratio)));
+    const end = Math.min(sliceLen, Math.max(start + 1, Math.floor((i + 1) * ratio)));
     let sum = 0;
     for (let j = start; j < end; j++) {
       sum += mono[j];
@@ -107,7 +180,7 @@ function mixToMonoAndResample(
     resampled[i] = sum / (end - start);
   }
 
-  return { samples: resampled, sampleRate: TARGET_SAMPLE_RATE };
+  return { samples: resampled, sampleRate: TARGET_DSP_SAMPLE_RATE };
 }
 
 function computeRms(frame: Float32Array): number {
@@ -118,7 +191,7 @@ function computeRms(frame: Float32Array): number {
   return Math.sqrt(sumSq / frame.length);
 }
 
-async function trackFramePitches(
+async function trackFramePitchesMonophonic(
   samples: Float32Array,
   sampleRate: number,
   onProgress?: (progress: number, stage: string) => void,
@@ -131,7 +204,6 @@ async function trackFramePitches(
   const detector = PitchDetector.forFloat32Array(WINDOW_SIZE);
   const frameBuf = new Float32Array(WINDOW_SIZE);
 
-  // First pass: estimate peak RMS for adaptive noise floor
   let peakRms = 0;
   const stride = Math.max(1, Math.floor(totalFrames / 200));
   for (let f = 0; f < totalFrames; f += stride) {
@@ -167,8 +239,8 @@ async function trackFramePitches(
     }
 
     if (totalFrames > 800 && f > 0 && f % 400 === 0) {
-      onProgress?.(0.15 + (f / totalFrames) * 0.45, 'Tracking melodic pitch');
-      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      onProgress?.(0.22 + (f / totalFrames) * 0.45, 'Tracking melodic pitch');
+      await yieldToEventLoop();
     }
   }
 
@@ -179,16 +251,19 @@ function smoothOctaveErrors(frames: FramePitch[]): FramePitch[] {
   const n = frames.length;
   const smoothed: FramePitch[] = frames.map((fr) => ({ ...fr }));
 
-  // Bridge isolated 1-frame dropouts between matching voiced frames
   for (let i = 1; i < n - 1; i++) {
     const prev = frames[i - 1].midi;
     const next = frames[i + 1].midi;
-    if (smoothed[i].midi === null && prev !== null && next !== null && Math.abs(prev - next) <= 0.8) {
+    if (
+      smoothed[i].midi === null &&
+      prev !== null &&
+      next !== null &&
+      Math.abs(prev - next) <= 0.8
+    ) {
       smoothed[i].midi = (prev + next) / 2;
     }
   }
 
-  // 5-frame median filter over voiced frames + octave jump suppression
   const result: FramePitch[] = smoothed.map((fr) => ({ ...fr }));
   for (let i = 0; i < n; i++) {
     const cur = smoothed[i].midi;
@@ -201,20 +276,18 @@ function smoothOctaveErrors(frames: FramePitch[]): FramePitch[] {
     }
 
     if (neighborhood.length >= 3) {
-      const med = median(neighborhood);
-      // Correct 1-octave tracking glitch or isolated spike
-      if (Math.abs(Math.abs(cur - med) - 12) <= 1.2 || Math.abs(cur - med) > 1.5) {
-        result[i].midi = med;
-      } else {
-        result[i].midi = med;
-      }
+      result[i].midi = median(neighborhood);
     }
   }
 
   return result;
 }
 
-function segmentNotes(frames: FramePitch[], sampleRate: number, minNoteSec: number): RawNote[] {
+function segmentNotes(
+  frames: FramePitch[],
+  sampleRate: number,
+  minNoteSec: number,
+): RawNote[] {
   const hopSec = HOP_SIZE / sampleRate;
   const rawNotes: RawNote[] = [];
 
@@ -282,7 +355,6 @@ function estimateBpm(notes: RawNote[]): number {
     return 96;
   }
 
-  // IOI histogram autocorrelation over candidate BPMs [55, 160]
   const ratios = [0.5, 1, 1.5, 2, 3, 4];
   const ratioWeights = [0.65, 1.0, 0.7, 0.9, 0.6, 0.75];
 
@@ -304,7 +376,6 @@ function estimateBpm(notes: RawNote[]): number {
       score += bestMatch;
     }
 
-    // Gentle tempo prior centered at 105 BPM to break octave-tempo ties
     const prior = Math.exp(-Math.pow((bpm - 105) / 45, 2)) * 0.15 * iois.length;
     const total = score + prior;
     if (total > bestScore) {
@@ -342,7 +413,7 @@ function pearsonCorrelation(a: readonly number[], b: readonly number[]): number 
   return denom === 0 ? 0 : num / denom;
 }
 
-function estimateTonicAndKey(
+function estimateTonicAndThaat(
   notes: RawNote[],
   tonicOverrideMidi?: number | null,
 ): { tonicMidi: number; detectedKey: string; ragaHint: string } {
@@ -352,14 +423,22 @@ function estimateTonicAndKey(
     histogram[pc] += Math.max(0.05, n.endSec - n.startSec);
   }
 
-  const scoreForPc = (pc: number) => {
+  const bestThaatForPc = (pc: number): { profile: ThaatProfile; score: number } => {
     const rotated = new Array<number>(12);
     for (let i = 0; i < 12; i++) {
       rotated[i] = histogram[(pc + i) % 12];
     }
-    const majorScore = pearsonCorrelation(rotated, MAJOR_PROFILE);
-    const minorScore = pearsonCorrelation(rotated, MINOR_PROFILE);
-    return { majorScore, minorScore };
+
+    let bestProfile = THAAT_PROFILES[0];
+    let bestScore = -Infinity;
+    for (const profile of THAAT_PROFILES) {
+      const score = pearsonCorrelation(rotated, profile.weights) + profile.tieBreakPrior;
+      if (score > bestScore) {
+        bestScore = score;
+        bestProfile = profile;
+      }
+    }
+    return { profile: bestProfile, score: bestScore };
   };
 
   if (
@@ -370,30 +449,24 @@ function estimateTonicAndKey(
   ) {
     const tonicMidi = Math.round(tonicOverrideMidi);
     const pc = ((tonicMidi % 12) + 12) % 12;
-    const { majorScore, minorScore } = scoreForPc(pc);
-    const isMajor = majorScore >= minorScore;
+    const { profile } = bestThaatForPc(pc);
     return {
       tonicMidi,
-      detectedKey: `${PITCH_CLASS_NAMES[pc]} ${isMajor ? 'Major (Bilawal)' : 'Minor (Asavari)'}`,
-      ragaHint: isMajor ? 'Bilawal Thaat' : 'Asavari Thaat',
+      detectedKey: `${PITCH_CLASS_NAMES[pc]} ${profile.labelSuffix}`,
+      ragaHint: profile.ragaHint,
     };
   }
 
   let bestPc = 0;
-  let bestIsMajor = true;
-  let bestCorr = -Infinity;
+  let bestProfile: ThaatProfile = THAAT_PROFILES[0];
+  let bestScore = -Infinity;
 
   for (let pc = 0; pc < 12; pc++) {
-    const { majorScore, minorScore } = scoreForPc(pc);
-    if (majorScore > bestCorr) {
-      bestCorr = majorScore;
+    const { profile, score } = bestThaatForPc(pc);
+    if (score > bestScore) {
+      bestScore = score;
       bestPc = pc;
-      bestIsMajor = true;
-    }
-    if (minorScore > bestCorr) {
-      bestCorr = minorScore;
-      bestPc = pc;
-      bestIsMajor = false;
+      bestProfile = profile;
     }
   }
 
@@ -422,8 +495,8 @@ function estimateTonicAndKey(
 
   return {
     tonicMidi: bestTonicMidi,
-    detectedKey: `${PITCH_CLASS_NAMES[bestPc]} ${bestIsMajor ? 'Major (Bilawal)' : 'Minor (Asavari)'}`,
-    ragaHint: bestIsMajor ? 'Bilawal Thaat' : 'Asavari Thaat',
+    detectedKey: `${PITCH_CLASS_NAMES[bestPc]} ${bestProfile.labelSuffix}`,
+    ragaHint: bestProfile.ragaHint,
   };
 }
 
@@ -436,7 +509,6 @@ function simplifyByDifficulty(
   let notes = rawNotes.map((n) => ({ ...n }));
 
   if (difficulty === 'beginner') {
-    // 1. Smooth 1-semitone vibrato glitches (A -> A±1 -> A where middle is brief)
     const smoothed: RawNote[] = [];
     for (let i = 0; i < notes.length; i++) {
       const cur = notes[i];
@@ -454,13 +526,12 @@ function simplifyByDifficulty(
         next.startSec - cur.endSec < 0.12
       ) {
         prev.endSec = next.endSec;
-        i += 1; // skip next as it's merged into prev
+        i += 1;
         continue;
       }
       smoothed.push(cur);
     }
 
-    // 2. Merge rapid notes (< 0.35 beats) into adjacent held notes
     const merged: RawNote[] = [];
     for (let i = 0; i < smoothed.length; i++) {
       const cur = smoothed[i];
@@ -484,7 +555,6 @@ function simplifyByDifficulty(
       merged.push(cur);
     }
 
-    // 3. Merge consecutive identical MIDI notes with tiny gap
     notes = [];
     for (const n of merged) {
       const prev = notes[notes.length - 1];
@@ -507,7 +577,6 @@ function simplifyByDifficulty(
     });
   }
 
-  // Pro mode: retain fine subdivisions & mark meend glides
   return notes.map((n, idx) => {
     if (idx === 0) return n;
     const prev = notes[idx - 1];
@@ -628,17 +697,51 @@ export async function transcribeAudioBuffer(
   options: TranscribeOptions,
 ): Promise<SongDocumentV2> {
   const maxDurationSec = options.maxDurationSec ?? 180;
+  const usePolyphonic = options.usePolyphonicSeparation !== false;
+
+  // Stage 1: Clip slicing + Mid-Side center extraction (polyphonic) or mono mix (solo)
   options.onProgress?.(0.05, 'Preparing audio');
+  const { samples, sampleRate } = usePolyphonic
+    ? extractCenterLead(audioBuffer, options.startSec, options.endSec, maxDurationSec)
+    : sliceMonoAndResample(audioBuffer, options.startSec, options.endSec, maxDurationSec);
 
-  const { samples, sampleRate } = mixToMonoAndResample(audioBuffer, maxDurationSec);
-  options.onProgress?.(0.15, 'Tracking melodic pitch');
+  let frames: FramePitch[];
 
-  const frames = await trackFramePitches(samples, sampleRate, options.onProgress);
-  options.onProgress?.(0.65, 'Smoothing pitch contour');
+  if (usePolyphonic) {
+    // Stage 2: STFT Harmonic-Percussive Source Separation (HPSS)
+    options.onProgress?.(0.2, 'Separating drums & harmonies');
+    await yieldToEventLoop();
+    const harmonicSamples = separateHarmonic(samples, sampleRate);
 
-  const smoothed = smoothOctaveErrors(frames);
+    // Stage 3: Harmonic Summation Pitch Salience + Viterbi DP Melody Tracking
+    options.onProgress?.(0.45, 'Tracking lead melody (Viterbi)');
+    await yieldToEventLoop();
+    const salienceFrames = computeSalienceMatrix(harmonicSamples, sampleRate, {
+      fftSize: WINDOW_SIZE,
+      hopSize: HOP_SIZE,
+    });
+    const viterbiFrames = trackMelodyViterbi(salienceFrames);
+    frames = viterbiFrames.map((vf) => ({
+      timeSec: vf.timeSec,
+      midi: vf.midi,
+      rms: vf.confidence,
+    }));
+  } else {
+    // Clean solo / humming mic mode: fast pitchy MPM tracker
+    options.onProgress?.(0.2, 'Tracking melodic pitch');
+    const rawFrames = await trackFramePitchesMonophonic(
+      samples,
+      sampleRate,
+      options.onProgress,
+    );
+    options.onProgress?.(0.65, 'Smoothing pitch contour');
+    frames = smoothOctaveErrors(rawFrames);
+  }
+
+  // Stage 4: Onset/note segmentation + IOI Autocorrelation BPM estimation
+  options.onProgress?.(0.72, 'Segmenting notes & estimating tempo');
   const minNoteSec = options.difficulty === 'beginner' ? 0.08 : 0.05;
-  const rawNotes = segmentNotes(smoothed, sampleRate, minNoteSec);
+  const rawNotes = segmentNotes(frames, sampleRate, minNoteSec);
 
   if (rawNotes.length === 0) {
     throw new Error(
@@ -646,19 +749,22 @@ export async function transcribeAudioBuffer(
     );
   }
 
-  options.onProgress?.(0.78, 'Estimating tempo and Sa (tonic)');
   const bpm = estimateBpm(rawNotes);
-  const { tonicMidi, detectedKey, ragaHint } = estimateTonicAndKey(
+
+  // Stage 5: 5-Thaat Tonic & Scale Correlation
+  options.onProgress?.(0.82, 'Detecting Sa (tonic) & Thaat');
+  const { tonicMidi, detectedKey, ragaHint } = estimateTonicAndThaat(
     rawNotes,
     options.tonicOverrideMidi,
   );
 
-  options.onProgress?.(0.88, 'Quantizing Sargam phrases');
+  // Stage 6: Difficulty simplification, beat quantization, sectioning, validation
+  options.onProgress?.(0.9, 'Quantizing Sargam phrases');
   const simplified = simplifyByDifficulty(rawNotes, bpm, options.difficulty);
   const sections = buildSections(simplified, bpm, tonicMidi);
 
   const title = options.title?.trim() || 'Transcribed Melody';
-  const artist = options.artist?.trim() || 'Browser Audio Transcription';
+  const artist = options.artist?.trim() || 'Pure Algorithmic DSP Transcription';
 
   const doc: SongDocumentV2 = {
     schemaVersion: 2,
@@ -675,6 +781,9 @@ export async function transcribeAudioBuffer(
     defaultFingeringMode: 'hindustani_3_closed',
     createdAt: new Date().toISOString(),
     sections,
+    ...(options.sourceUrl ? { sourceUrl: options.sourceUrl } : {}),
+    ...(options.sourcePlatform ? { sourcePlatform: options.sourcePlatform } : {}),
+    ...(options.embedUrl ? { embedUrl: options.embedUrl } : {}),
   };
 
   options.onProgress?.(1, 'Done');

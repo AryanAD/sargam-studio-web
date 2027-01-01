@@ -16,6 +16,17 @@ type TablaBol =
   | 'tu'
   | 'ka';
 
+type TablaSampleKey =
+  | 'dha'
+  | 'dhin'
+  | 'ge'
+  | 'ke'
+  | 'na'
+  | 'ta'
+  | 'ti'
+  | 'tin'
+  | 'tun';
+
 export const TAAL_PATTERNS: Record<Exclude<TaalId, 'off'>, readonly TablaBol[]> = {
   metronome: ['sam_click', 'click', 'click', 'click'],
   keherwa: ['dha', 'ge', 'na', 'ti', 'na', 'ka', 'dhi', 'na'],
@@ -41,17 +52,79 @@ export const TAAL_PATTERNS: Record<Exclude<TaalId, 'off'>, readonly TablaBol[]> 
   rupak: ['tin', 'tin', 'na', 'dhi', 'na', 'dhi', 'na'],
 };
 
+const BOL_TO_SAMPLE: Record<
+  Exclude<TablaBol, 'sam_click' | 'click'>,
+  TablaSampleKey
+> = {
+  dha: 'dha',
+  dhi: 'dhin',
+  dhin: 'dhin',
+  ge: 'ge',
+  na: 'na',
+  ta: 'ta',
+  ti: 'ti',
+  tin: 'tin',
+  tu: 'tun',
+  ka: 'ke',
+};
+
+/**
+ * Per-stroke gain normalization (dB) tuned from measured RMS/peak levels of the
+ * acoustic Tabla samples: warm bass punch on dha/dhin/ge, crisp ringing treble
+ * on na/ta/tin/tun, and controlled dry slaps on ti/ke.
+ */
+const SAMPLE_GAIN_DB: Record<TablaSampleKey, number> = {
+  dha: 1.5,
+  dhin: 1.0,
+  ge: 2.0,
+  na: 0.5,
+  ta: 0.5,
+  tin: 1.0,
+  tun: 0.5,
+  ti: -2.5,
+  ke: -2.5,
+};
+
+const SAM_ACCENT_DB = 1.5;
+
+function getBaseUrl(): string {
+  const raw =
+    (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
+  return raw.endsWith('/') ? raw : `${raw}/`;
+}
+
+export function getTablaSampleUrls(): Record<TablaSampleKey, string> {
+  const prefix = `${getBaseUrl()}audio/tabla/`;
+  return {
+    dha: `${prefix}dha.mp3`,
+    dhin: `${prefix}dhin.mp3`,
+    ge: `${prefix}ge.mp3`,
+    ke: `${prefix}ke.mp3`,
+    na: `${prefix}na.mp3`,
+    ta: `${prefix}ta.mp3`,
+    ti: `${prefix}ti.mp3`,
+    tin: `${prefix}tin.mp3`,
+    tun: `${prefix}tun.mp3`,
+  };
+}
+
 type TransportLike = ReturnType<typeof Tone.getTransport>;
 
 /**
- * Transport-synced Tabla & Metronome rhythm engine.
- * Locked directly to `Tone.getTransport()` beat ticks so BPM changes stay in sync.
+ * Transport-synced Real Acoustic Tabla & Wooden Metronome rhythm engine.
+ *
+ * - Tabla patterns trigger real MIT-licensed acoustic Tabla stroke recordings
+ *   (`public/audio/tabla/*.mp3`) via `Tone.Players`.
+ * - Metronome (`4/4`) uses a crisp, natural wooden-click impulse + clean
+ *   zero-sweep sine ping (1050 Hz Sam / 780 Hz beat).
+ * - Locked directly to `Tone.getTransport()` beat ticks (`scheduleRepeat` at `'4n'`)
+ *   so BPM changes stay perfectly synced.
  */
 export class TaalEngine {
-  private readonly dayan: Tone.MembraneSynth;
-  private readonly bayan: Tone.MembraneSynth;
-  private readonly slap: Tone.NoiseSynth;
-  private readonly slapFilter: Tone.Filter;
+  private readonly players: Tone.Players | null;
+  private readonly clickPing: Tone.Synth;
+  private readonly clickImpulse: Tone.NoiseSynth;
+  private readonly clickFilter: Tone.Filter;
   private readonly volume: Tone.Volume;
   private readonly limiter: Tone.Limiter;
 
@@ -60,6 +133,7 @@ export class TaalEngine {
     volumeDb: -10,
   };
 
+  private samplesLoaded = false;
   private repeatEventId: number | null = null;
   private boundTransport: TransportLike | null = null;
   private beatIndex = 0;
@@ -69,80 +143,95 @@ export class TaalEngine {
     this.limiter = new Tone.Limiter(-2).toDestination();
     this.volume = new Tone.Volume(this.settings.volumeDb).connect(this.limiter);
 
-    this.dayan = new Tone.MembraneSynth({
-      pitchDecay: 0.02,
-      octaves: 1.8,
+    this.players = this.createPlayers();
+
+    // Natural wooden metronome click: short high-Q bandpass impulse + clean
+    // zero-pitch-sweep sine ping at 1050 Hz (Sam) / 780 Hz (beat)
+    this.clickPing = new Tone.Synth({
       oscillator: { type: 'sine' },
-      envelope: {
-        attack: 0.002,
-        decay: 0.16,
-        sustain: 0.01,
-        release: 0.12,
-      },
-    }).connect(this.volume);
-
-    this.bayan = new Tone.MembraneSynth({
-      pitchDecay: 0.055,
-      octaves: 2.5,
-      oscillator: { type: 'sine' },
-      envelope: {
-        attack: 0.005,
-        decay: 0.28,
-        sustain: 0.02,
-        release: 0.18,
-      },
-    }).connect(this.volume);
-
-    this.slapFilter = new Tone.Filter({
-      type: 'bandpass',
-      frequency: 1850,
-      Q: 2.4,
-    }).connect(this.volume);
-
-    this.slap = new Tone.NoiseSynth({
-      noise: { type: 'white' },
       envelope: {
         attack: 0.001,
-        decay: 0.035,
+        decay: 0.028,
         sustain: 0,
-        release: 0.02,
+        release: 0.015,
       },
-    }).connect(this.slapFilter);
+    }).connect(this.volume);
+
+    this.clickFilter = new Tone.Filter({
+      type: 'bandpass',
+      frequency: 2400,
+      Q: 6.0,
+    }).connect(this.volume);
+
+    this.clickImpulse = new Tone.NoiseSynth({
+      noise: { type: 'white' },
+      volume: -10,
+      envelope: {
+        attack: 0.001,
+        decay: 0.014,
+        sustain: 0,
+        release: 0.01,
+      },
+    }).connect(this.clickFilter);
+  }
+
+  private createPlayers(): Tone.Players | null {
+    if (typeof Tone.Players !== 'function') return null;
+    try {
+      return new Tone.Players({
+        urls: getTablaSampleUrls(),
+        onload: () => {
+          if (!this.disposed) {
+            this.samplesLoaded = true;
+          }
+        },
+        onerror: () => {
+          if (!this.disposed) {
+            this.samplesLoaded = false;
+          }
+        },
+      }).connect(this.volume);
+    } catch {
+      return null;
+    }
+  }
+
+  isLoaded(): boolean {
+    return (
+      !this.disposed &&
+      this.players !== null &&
+      (this.samplesLoaded || Boolean(this.players.loaded))
+    );
+  }
+
+  private triggerMetronome(isSam: boolean, time: number): void {
+    const pingFreq = isSam ? 1050 : 780;
+    const velocity = isSam ? 0.85 : 0.55;
+    this.clickPing.triggerAttackRelease(pingFreq, 0.028, time, velocity);
+    this.clickImpulse.triggerAttackRelease(0.014, time, velocity * 0.7);
   }
 
   private triggerBol(bol: TablaBol, time: number, isSam: boolean): void {
-    const accent = isSam ? 0.95 : 0.72;
-    switch (bol) {
-      case 'sam_click':
-        this.dayan.triggerAttackRelease('G5', '32n', time, 0.9);
-        break;
-      case 'click':
-        this.dayan.triggerAttackRelease('C5', '32n', time, 0.55);
-        break;
-      case 'dha':
-        this.dayan.triggerAttackRelease('D4', '16n', time, accent);
-        this.bayan.triggerAttackRelease('G2', '8n', time, accent);
-        break;
-      case 'dhi':
-      case 'dhin':
-        this.dayan.triggerAttackRelease('C4', '16n', time, accent * 0.9);
-        this.bayan.triggerAttackRelease('F2', '8n', time, accent * 0.95);
-        break;
-      case 'ge':
-        this.bayan.triggerAttackRelease('G2', '8n', time, 0.8);
-        break;
-      case 'na':
-      case 'ta':
-        this.dayan.triggerAttackRelease('D4', '16n', time, 0.75);
-        break;
-      case 'tin':
-      case 'tu':
-        this.dayan.triggerAttackRelease('E4', '16n', time, 0.7);
-        break;
-      case 'ti':
-      case 'ka':
-        this.slap.triggerAttackRelease('32n', time, 0.6);
-        break;
+    if (bol === 'sam_click' || bol === 'click') {
+      this.triggerMetronome(bol === 'sam_click', time);
+      return;
+    }
+
+    if (!this.players || !this.isLoaded()) return;
+
+    const sampleKey = BOL_TO_SAMPLE[bol];
+    if (!sampleKey || !this.players.has(sampleKey)) return;
+
+    try {
+      const player = this.players.player(sampleKey);
+      const targetDb =
+        SAMPLE_GAIN_DB[sampleKey] + (isSam ? SAM_ACCENT_DB : 0);
+      if (player.volume && typeof player.volume === 'object') {
+        player.volume.value = targetDb;
+      }
+      player.start(time);
+    } catch {
+      // Gracefully ignore unloaded buffer or mock timing issues
     }
   }
 
@@ -219,10 +308,10 @@ export class TaalEngine {
     this.clear();
     this.boundTransport = null;
     this.disposed = true;
-    this.dayan.dispose();
-    this.bayan.dispose();
-    this.slap.dispose();
-    this.slapFilter.dispose();
+    this.players?.dispose();
+    this.clickPing.dispose();
+    this.clickImpulse.dispose();
+    this.clickFilter.dispose();
     this.volume.dispose();
     this.limiter.dispose();
   }

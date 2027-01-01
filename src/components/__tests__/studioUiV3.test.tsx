@@ -54,10 +54,10 @@ const SAMPLE_TARGET_NOTE: ResolvedNote = {
 };
 
 describe('AddSongModal', () => {
-  it('switches across Upload, Record, and Link/AI tabs and submits file & link callbacks', () => {
+  it('switches across Upload, Hum/Record, and Link/Tab Audio tabs and submits file callback', () => {
     const onClose = vi.fn();
     const onTranscribeFile = vi.fn();
-    const onGenerateFromLink = vi.fn();
+    const onCaptureTabAudio = vi.fn();
     const onImportJson = vi.fn();
 
     render(
@@ -65,7 +65,8 @@ describe('AddSongModal', () => {
         isOpen
         onClose={onClose}
         onTranscribeFile={onTranscribeFile}
-        onGenerateFromLink={onGenerateFromLink}
+        onCaptureTabAudio={onCaptureTabAudio}
+        tabCaptureSupported
         onImportJson={onImportJson}
         progress={45}
         progressStage="Detecting pitch contour…"
@@ -89,10 +90,11 @@ describe('AddSongModal', () => {
       title: 'tum hi ho',
       artist: undefined,
       difficulty: 'beginner',
+      usePolyphonicSeparation: true,
     });
 
-    // Switch to Link / AI tab
-    fireEvent.click(screen.getByRole('tab', { name: /Link \/ AI/i }));
+    // Switch to Link / Tab Audio tab
+    fireEvent.click(screen.getByRole('tab', { name: /Link \/ Tab Audio/i }));
     const linkInput = screen.getByPlaceholderText(/Paste https:\/\/youtu\.be/i);
 
     fireEvent.change(linkInput, { target: { value: 'https://youtu.be/dQw4w9WgXcQ' } });
@@ -105,40 +107,27 @@ describe('AddSongModal', () => {
 
     fireEvent.change(linkInput, { target: { value: 'Kesariya' } });
     expect(screen.getByTestId('detected-platform-chip')).toHaveTextContent('Song Query');
-
-    const keyInput = screen.getByLabelText(/Gemini API Key/i);
-    fireEvent.change(keyInput, { target: { value: 'AIzaTestKey123' } });
-    expect(screen.getByText(/zero backend server/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Import JSON/i })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: /Generate Sargam Sheet/i }));
-    expect(onGenerateFromLink).toHaveBeenCalledWith('Kesariya', 'AIzaTestKey123', 'beginner');
 
     // Escape closes modal
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('delegates API key storage to onSaveApiKey and resets stale form state when closed', () => {
-    const onSaveApiKey = vi.fn();
+  it('resets stale form state when closed and reopened', () => {
     const { rerender } = render(
       <AddSongModal
         isOpen
         initialTab="link"
         onClose={vi.fn()}
         onTranscribeFile={vi.fn()}
-        onGenerateFromLink={vi.fn()}
-        onSaveApiKey={onSaveApiKey}
+        tabCaptureSupported
       />,
     );
 
     const linkInput = screen.getByPlaceholderText(/Paste https:\/\/youtu\.be/i);
     fireEvent.change(linkInput, { target: { value: 'Kesariya' } });
     expect(linkInput).toHaveValue('Kesariya');
-
-    const keyInput = screen.getByLabelText(/Gemini API Key/i);
-    fireEvent.change(keyInput, { target: { value: 'AIzaDelegatedKey' } });
-    expect(onSaveApiKey).toHaveBeenCalledWith('AIzaDelegatedKey');
 
     // Close and reopen — stale linkInput should be cleared
     rerender(
@@ -147,8 +136,7 @@ describe('AddSongModal', () => {
         initialTab="link"
         onClose={vi.fn()}
         onTranscribeFile={vi.fn()}
-        onGenerateFromLink={vi.fn()}
-        onSaveApiKey={onSaveApiKey}
+        tabCaptureSupported
       />,
     );
     rerender(
@@ -157,8 +145,7 @@ describe('AddSongModal', () => {
         initialTab="link"
         onClose={vi.fn()}
         onTranscribeFile={vi.fn()}
-        onGenerateFromLink={vi.fn()}
-        onSaveApiKey={onSaveApiKey}
+        tabCaptureSupported
       />,
     );
 
@@ -288,7 +275,7 @@ describe('AccompanimentBar', () => {
       />,
     );
 
-    expect(screen.getByTestId('tanpura-tonic-label')).toHaveTextContent('Sa: G4');
+    expect(screen.getByTestId('tanpura-tonic-label')).toHaveTextContent('G4');
 
     const tanpuraBtn = screen.getByRole('button', { name: /Tanpura/i });
     expect(tanpuraBtn).toHaveAttribute('aria-pressed', 'false');

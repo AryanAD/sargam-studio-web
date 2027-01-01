@@ -24,6 +24,7 @@ export interface InstrumentStageProps {
   recorderFingering: RecorderFingering;
   guitarPosition: GuitarPosition;
   onPianoKeyClick?: (midi: number) => void;
+  isLoadingSamples?: boolean;
 }
 
 const INSTRUMENTS: ReadonlyArray<{ id: InstrumentKind; label: string }> = [
@@ -55,6 +56,7 @@ export function InstrumentStage({
   recorderFingering,
   guitarPosition,
   onPianoKeyClick,
+  isLoadingSamples = false,
 }: InstrumentStageProps) {
   const isDevanagari = notation === 'devanagari';
 
@@ -79,15 +81,29 @@ export function InstrumentStage({
           })}
         </div>
 
-        {activeNote && (
-          <div className="stage-active-pill" aria-live="polite">
-            <SwaraText label={formatActiveLabel(activeNote, notation)} isDevanagari={isDevanagari} />
-            <span className="stage-active-sep" aria-hidden="true">
-              ·
+        <div className="stage-header-status">
+          {isLoadingSamples && (
+            <span
+              className="sample-loading-pill"
+              role="status"
+              aria-live="polite"
+              data-testid="stage-loading-samples"
+            >
+              <span className="sample-loading-dot" aria-hidden="true" />
+              <span>Loading studio samples…</span>
             </span>
-            <span>{activeNote.westernNote}</span>
-          </div>
-        )}
+          )}
+
+          {activeNote && (
+            <div className="stage-active-pill" aria-live="polite">
+              <SwaraText label={formatActiveLabel(activeNote, notation)} isDevanagari={isDevanagari} />
+              <span className="stage-active-sep" aria-hidden="true">
+                ·
+              </span>
+              <span>{activeNote.westernNote}</span>
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="stage-body">

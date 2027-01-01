@@ -13,6 +13,7 @@ export interface AccompanimentBarProps {
   taalVolumeDb: number;
   onTaalChange: (taal: TaalId) => void;
   onTaalVolumeChange: (volumeDb: number) => void;
+  isLoadingSamples?: boolean;
 }
 
 const TANPURA_TUNINGS: ReadonlyArray<{ id: TanpuraTuning; label: string }> = [
@@ -23,7 +24,7 @@ const TANPURA_TUNINGS: ReadonlyArray<{ id: TanpuraTuning; label: string }> = [
 
 const TAAL_OPTIONS: ReadonlyArray<{ id: TaalId; label: string }> = [
   { id: 'off', label: 'Off' },
-  { id: 'metronome', label: '4/4' },
+  { id: 'metronome', label: '4/4 Metronome' },
   { id: 'keherwa', label: 'Keherwa' },
   { id: 'dadra', label: 'Dadra' },
   { id: 'teentaal', label: 'Teentaal' },
@@ -42,11 +43,12 @@ export function AccompanimentBar({
   taalVolumeDb,
   onTaalChange,
   onTaalVolumeChange,
+  isLoadingSamples = false,
 }: AccompanimentBarProps) {
   return (
     <section
       className="accompaniment-bar no-print"
-      aria-label="Tanpura drone and Tabla rhythm accompaniment"
+      aria-label="Acoustic Tanpura drone and Acoustic Tabla rhythm accompaniment"
     >
       <div className="accompaniment-group">
         <div className="accompaniment-header">
@@ -57,11 +59,11 @@ export function AccompanimentBar({
             onClick={onToggleTanpura}
           >
             <Radio size={14} aria-hidden="true" />
-            <span>Tanpura</span>
+            <span>Acoustic Tanpura</span>
           </button>
 
           <span className="tonic-chip" data-testid="tanpura-tonic-label">
-            Sa: {tonicLabel}
+            Sa-Pa drone · {tonicLabel}
           </span>
 
           <div className="accompaniment-vol">
@@ -69,7 +71,7 @@ export function AccompanimentBar({
             <input
               type="range"
               className="mini-slider"
-              aria-label="Tanpura volume"
+              aria-label="Acoustic Tanpura volume"
               min={-36}
               max={0}
               step={1}
@@ -101,15 +103,27 @@ export function AccompanimentBar({
         <div className="accompaniment-header">
           <span className="accompaniment-title">
             <Drum size={15} aria-hidden="true" />
-            <span>Tabla / Rhythm</span>
+            <span>Acoustic Tabla</span>
           </span>
+
+          {isLoadingSamples && (
+            <span
+              className="sample-loading-pill"
+              role="status"
+              aria-live="polite"
+              data-testid="accompaniment-loading-pill"
+            >
+              <span className="sample-loading-dot" aria-hidden="true" />
+              <span>Loading sounds…</span>
+            </span>
+          )}
 
           <div className="accompaniment-vol">
             <Volume2 size={14} aria-hidden="true" />
             <input
               type="range"
               className="mini-slider"
-              aria-label="Tabla rhythm volume"
+              aria-label="Acoustic Tabla volume"
               min={-36}
               max={0}
               step={1}
@@ -119,7 +133,7 @@ export function AccompanimentBar({
           </div>
         </div>
 
-        <div className="segmented-control taal-segmented" role="group" aria-label="Tabla rhythm pattern">
+        <div className="segmented-control taal-segmented" role="group" aria-label="Acoustic Tabla rhythm pattern">
           {TAAL_OPTIONS.map((item) => {
             const active = taal === item.id;
             return (

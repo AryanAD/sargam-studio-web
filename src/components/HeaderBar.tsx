@@ -36,6 +36,7 @@ export interface HeaderBarProps {
   canDeleteSong?: boolean;
   onDeleteSong?: () => void;
   activeKeyLabel?: string;
+  isLoadingSamples?: boolean;
 }
 
 const INSTRUMENTS: ReadonlyArray<{ id: InstrumentKind; label: string }> = [
@@ -73,6 +74,7 @@ export function HeaderBar({
   canDeleteSong = false,
   onDeleteSong,
   activeKeyLabel,
+  isLoadingSamples = false,
 }: HeaderBarProps) {
   return (
     <header className="studio-header no-print">
@@ -91,6 +93,17 @@ export function HeaderBar({
                   title="Active playback tonic key for all instruments"
                 >
                   Key: {activeKeyLabel}
+                </span>
+              )}
+              {isLoadingSamples && (
+                <span
+                  className="sample-loading-pill"
+                  role="status"
+                  aria-live="polite"
+                  data-testid="header-loading-samples"
+                >
+                  <span className="sample-loading-dot" aria-hidden="true" />
+                  <span>Loading sounds…</span>
                 </span>
               )}
             </div>
