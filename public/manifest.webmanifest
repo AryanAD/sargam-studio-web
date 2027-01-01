@@ -1,0 +1,17 @@
+{
+  "name": "Sargam Studio",
+  "short_name": "Sargam Studio",
+  "description": "Interactive Indian Sargam and Bansuri practice studio with 6-hole fingering charts and Web Audio synthesis.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#faf8f4",
+  "theme_color": "#b45309",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
