@@ -98,6 +98,9 @@ export interface SongDocumentV2 {
   title: string;
   artist: string;
   sourceType: 'demo' | 'upload_browser' | 'upload_backend' | 'youtube_local' | 'custom';
+  sourceUrl?: string;
+  sourcePlatform?: 'youtube' | 'spotify' | 'audio_url' | 'mic';
+  embedUrl?: string;
   detectedKey: string;
   /** Song's Sa MIDI note (e.g. 62 for D4) */
   tonicMidi: number;
@@ -117,6 +120,7 @@ export interface FluteProfile {
   /** 3-holes-closed Sa MIDI note (e.g. 67 = G4, 72 = C5, 79 = G5, 86 = D6) */
   saMidi: number;
   lengthInches: string;
+  isCustom?: boolean;
 }
 
 export interface ResolvedNote {

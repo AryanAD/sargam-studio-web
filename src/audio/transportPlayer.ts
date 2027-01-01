@@ -1,7 +1,13 @@
 import * as Tone from 'tone';
-import type { ResolvedNote } from '../music/types';
+import type { InstrumentKind, ResolvedNote } from '../music/types';
 import { BansuriSynth } from './bansuriSynth';
-import type { BansuriPlayerAPI, PlaybackCallbacks, PlaybackState } from './types';
+import type {
+  BansuriPlayerAPI,
+  PlaybackCallbacks,
+  PlaybackState,
+  TaalSettings,
+  TanpuraSettings,
+} from './types';
 
 const MIN_BPM = 30;
 const MAX_BPM = 260;
@@ -43,6 +49,7 @@ export function createBansuriPlayer(): BansuriPlayerAPI {
   let scheduledEventIds: number[] = [];
   let playbackGeneration = 0;
   let disposed = false;
+  let activeInstrument: InstrumentKind = 'bansuri';
 
   const getSynth = (): BansuriSynth => {
     if (!synth) {
@@ -210,6 +217,21 @@ export function createBansuriPlayer(): BansuriPlayerAPI {
     }
   };
 
+  const setInstrument = (instrument: InstrumentKind): void => {
+    if (disposed) return;
+    activeInstrument = instrument;
+  };
+
+  const getInstrument = (): InstrumentKind => activeInstrument;
+
+  const setTanpura = (_options: TanpuraSettings): void => {
+    // Implemented in Wave 2 studio audio engine
+  };
+
+  const setTaal = (_options: TaalSettings): void => {
+    // Implemented in Wave 2 studio audio engine
+  };
+
   const stop = (): void => {
     stopInternal(true);
   };
@@ -227,6 +249,10 @@ export function createBansuriPlayer(): BansuriPlayerAPI {
     playSingleNote,
     playSection,
     setBpm,
+    setInstrument,
+    getInstrument,
+    setTanpura,
+    setTaal,
     stop,
     dispose,
   };
