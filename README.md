@@ -16,7 +16,7 @@
   - Transport-synced **Acoustic Tabla** (`Teentaal`, `Keherwa`, `Dadra`, `Rupak`) using real MIT-licensed bol recordings (`oormicreations/naad`) plus a crisp wooden-click `4/4` Metronome
   - Pitch-invariant BPM tempo slider
 - **Pluggable Multi-Instrument Visualizers:** Switch seamlessly between **Bansuri**, **Piano**, **Baroque Recorder**, and **Guitar** views driven by the same relative Sargam notation (Devanagari, English Bhatkhande, or Western pitch).
-- **100% Algorithmic Zero-API-Key Song-to-Sargam Engine:** Drop any `.mp3`, `.wav`, `.m4a`, `.flac`, or `.ogg` file (with optional Clip Range & Full Mix HPSS drum stripping vs Solo mode), hum/play into your mic, capture playing YouTube/Spotify **Browser Tab Audio**, or analyze a direct audio URL — powered by pure TypeScript Mid-Side isolation, STFT HPSS, harmonic salience, Viterbi DP tracking, and 5-Thaat tonic detection with zero API keys required.
+- **One-Click Song-to-Sargam (Vercel Serverless AI + 7-Min Offline DSP Fallback):** Type any song name, paste a YouTube or Spotify link, upload a full-length `.mp3`/`.wav`/`.m4a`/`.flac`/`.ogg` file, or hum/sing into your microphone. When deployed on Vercel Free Tier with one hidden server-side `GEMINI_API_KEY`, users get instant multi-section Sargam charts with zero API key prompts; when hosted statically or offline, audio upload & humming seamlessly fall back to the built-in 7-minute pure TypeScript polyphonic DSP engine.
 - **Practice Workflow & 1-Tap Mobile PDF Download:** Real-time microphone Swara Tuner & 3-hole **"Detect My Flute Scale"** wizard (`pitchy`), offline **IndexedDB Song Library** & custom flute persistence, JSON import/export, and true **1-tap Mobile & Desktop PDF Chart Download** (`jsPDF` + high-DPI Canvas with crisp Devanagari & half-holes — no printer redirect).
 
 ---
@@ -25,7 +25,7 @@
 
 | Repo | Platform | Status |
 | :--- | :--- | :---: |
-| **[sargam-studio-web](https://github.com/AryanAD/sargam-studio-web)** *(this repo)* | Public Web App / PWA (GitHub Pages, 100% client-side) | **Active (`v0.4.0`)** |
+| **[sargam-studio-web](https://github.com/AryanAD/sargam-studio-web)** *(this repo)* | Public Web App / PWA (Vercel Free Tier / GitHub Pages) | **Active (`v0.5.0`)** |
 | `sargam-studio-mobile` | Mobile App (iOS & Android reusing core music/audio modules) | Planned |
 | `sargam-studio-desktop` | Downloadable Desktop App (with optional local GPU stem separation) | Planned |
 
@@ -37,8 +37,19 @@
 - [x] **`v0.2.0` — Core Player & Multi-Instrument Engine:** Vite + React + TypeScript scaffold, dual Bansuri SVG (w/ half-holes), Piano/Recorder/Guitar views, `Tone.js` Bansuri playback, live GitHub Pages deploy.
 - [x] **`v0.3.0` — Real Instruments, Flute Detector, Transcriber & Mobile PDF:** 4 distinct instrument voices (Bansuri/Piano/Recorder/Guitar + true-key playback), Tanpura drone & Tabla taals, `pitchy` live Swara Tuner & "Detect My Flute Scale" wizard, Upload/Record/Link-to-Sargam + BYOK Gemini, IndexedDB library, and 1-tap `jsPDF` Canvas Mobile PDF download.
 - [x] **`v0.4.0` — Real Acoustic Instruments & Zero-API Polyphonic DSP:** Real MIT-licensed acoustic Tabla & crossfading Tanpura samples (`oormicreations/naad`), `Tone.Sampler` Salamander Piano / Nylon Guitar / Recorder / Concert Flute, 6-stage pure TypeScript polyphonic DSP (Mid-Side + STFT HPSS + Salience + Viterbi DP + 5-Thaat), desktop Tab Audio Capture & direct audio URL analysis with zero API keys.
-- [ ] **`v0.5.0` — Inline Note Editor, A-B Looping & Play-Along:** Inline Note Editor, A-B phrase looping, 4-beat count-in, Sitar voice, and Play-Along time-stretched audio sync.
+- [x] **`v0.5.0` — One-Click Song-to-Sargam & Vercel Free Tier Proxy:** Hidden Vercel serverless Gemini API (`/api/health`, `/api/transcribe`) with per-IP rate limiting & server-side YouTube/Spotify oEmbed lookup, full-song audio upload with 8 kHz mono WAV compression + 7-min offline DSP fallback, removal of 1-minute Tab Capture, simplified 2-tab `AddSongModal`, and 100/100 passing tests.
+- [ ] **`v0.6.0` — Inline Note Editor, A-B Looping & Play-Along:** Inline Note Editor, A-B phrase looping, 4-beat count-in, Sitar voice, and Play-Along time-stretched audio sync.
 - [ ] **`v1.0.0` — Public Launch:** Full PWA offline polish, printable PDF charts, accessibility audit, and test suite.
+
+---
+
+## 3-Step Free Vercel Deploy (Enables Instant Song & Link AI)
+
+Want instant Song Name, YouTube/Spotify link, and AI audio transcription with **zero API keys ever shown to end users**? Deploy free on Vercel in 60 seconds:
+
+1. **Import `AryanAD/sargam-studio-web`** at [vercel.com/new](https://vercel.com/new) (Vercel auto-detects `vercel.json` + Vite + `/api/*` serverless functions).
+2. **Add 1 free `GEMINI_API_KEY`** under **Project Settings → Environment Variables** (get a free key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey) — it stays strictly hidden on the Vercel server and is protected by built-in per-IP rate limiting).
+3. **Click Deploy!** Your live app immediately unlocks one-click **Song Name or Link → Sargam** and **AI Audio Transcription** for every visitor.
 
 ---
 
