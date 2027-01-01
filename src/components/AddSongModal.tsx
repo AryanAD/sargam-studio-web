@@ -2,12 +2,10 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   FileJson,
-  Globe,
-  Link2,
+  Info,
   Mic,
-  MonitorPlay,
   Music2,
-  Sliders,
+  Search,
   Sparkles,
   Square,
   Upload,
@@ -16,23 +14,12 @@ import {
 import type { DifficultyLevel } from '../music/types';
 import type { ParsedSongLink } from '../analysis/types';
 
-export type AddSongTab = 'upload' | 'record' | 'link';
+export type AddSongTab = 'song' | 'audio';
 
 export interface TranscribeMeta {
   title?: string;
   artist?: string;
   difficulty: DifficultyLevel;
-  startSec?: number;
-  endSec?: number;
-  usePolyphonicSeparation?: boolean;
-}
-
-export interface TabCaptureMeta {
-  title?: string;
-  difficulty: DifficultyLevel;
-  embedUrl?: string;
-  sourceUrl?: string;
-  sourcePlatform?: 'youtube' | 'spotify' | 'audio_url' | 'mic';
 }
 
 export interface TranscribeUrlMeta {
@@ -43,13 +30,14 @@ export interface TranscribeUrlMeta {
 export interface AddSongModalProps {
   isOpen: boolean;
   onClose: () => void;
+  onGenerateFromSongOrLink?: (
+    input: string,
+    difficulty: DifficultyLevel,
+  ) => Promise<void> | void;
   onTranscribeFile: (file: File, meta: TranscribeMeta) => Promise<void> | void;
-  onCaptureTabAudio?: (meta: TabCaptureMeta) => Promise<void> | void;
-  onStopTabCapture?: () => void;
-  isCapturingTab?: boolean;
-  tabCaptureSupported?: boolean;
   onTranscribeUrl?: (url: string, meta: TranscribeUrlMeta) => Promise<void> | void;
   onImportJson?: (jsonText: string) => Promise<void> | void;
+  aiBackendReady?: boolean;
   isBusy?: boolean;
   progress?: number;
   progressStage?: string;
@@ -72,7 +60,9 @@ function tryParseUrl(raw: string): URL | null {
   try {
     return new URL(raw);
   } catch {
-    if (/^(?:www\.|m\.|music\.|open\.)?(?:youtube\.com|youtu\.be|spotify\.com)\//i.test(raw)) {
+    if (
+      /^(?:www\.|m\.|music\.|open\.)?(?:youtube\.com|youtu\.be|spotify\.com)\//i.test(raw)
+    ) {
       try {
         return new URL(`https://${raw}`);
       } catch {
@@ -115,13 +105,19 @@ function parseLinkPreview(raw: string): ParsedSongLink | null {
       };
     }
 
-    if (host === 'youtube.com' || host === 'music.youtube.com' || host === 'youtube-nocookie.com') {
+    if (
+      host === 'youtube.com' ||
+      host === 'music.youtube.com' ||
+      host === 'youtube-nocookie.com'
+    ) {
       let id: string | null = null;
       if (segments[0] === 'watch' || segments.length === 0) {
         const v = url.searchParams.get('v');
         id = v && YOUTUBE_ID_REGEX.test(v) ? v : null;
       } else if (
-        (segments[0] === 'shorts' || segments[0] === 'embed' || segments[0] === 'live') &&
+        (segments[0] === 'shorts' ||
+          segments[0] === 'embed' ||
+          segments[0] === 'live') &&
         segments[1] &&
         YOUTUBE_ID_REGEX.test(segments[1])
       ) {
@@ -186,7 +182,7 @@ function getPlatformChipLabel(kind: ParsedSongLink['kind']): string {
     case 'audio_url':
       return 'Direct Audio URL';
     case 'query':
-      return 'Song Query';
+      return 'Song Search';
   }
 }
 
@@ -196,47 +192,31 @@ function formatDuration(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-function parseOptionalSeconds(raw: string): number | undefined | 'invalid' {
-  const trimmed = raw.trim();
-  if (!trimmed) return undefined;
-  const num = Number(trimmed);
-  if (!Number.isFinite(num) || num < 0) return 'invalid';
-  return num;
-}
-
 export function AddSongModal({
   isOpen,
   onClose,
+  onGenerateFromSongOrLink,
   onTranscribeFile,
-  onCaptureTabAudio,
-  onStopTabCapture,
-  isCapturingTab = false,
-  tabCaptureSupported,
   onTranscribeUrl,
   onImportJson,
+  aiBackendReady = true,
   isBusy = false,
   progress = 0,
   progressStage = '',
   error = null,
-  initialTab = 'upload',
+  initialTab = 'song',
 }: AddSongModalProps) {
   const titleId = useId();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
 
   const [activeTab, setActiveTab] = useState<AddSongTab>(initialTab);
+  const [songInput, setSongInput] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [songTitle, setSongTitle] = useState('');
   const [songArtist, setSongArtist] = useState('');
-  const [startSecInput, setStartSecInput] = useState('');
-  const [endSecInput, setEndSecInput] = useState('');
-  const [usePolyphonicSeparation, setUsePolyphonicSeparation] = useState(true);
   const [difficulty, setDifficulty] = useState<DifficultyLevel>('intermediate');
-
-  // Link / Tab Audio state
-  const [linkInput, setLinkInput] = useState('');
-  const [tabCaptureSeconds, setTabCaptureSeconds] = useState(0);
 
   // Hum / Record state
   const [isRecording, setIsRecording] = useState(false);
@@ -248,29 +228,12 @@ export function AddSongModal({
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
 
-  const canCaptureTab =
-    tabCaptureSupported ??
-    (typeof navigator !== 'undefined' &&
-      typeof navigator.mediaDevices?.getDisplayMedia === 'function');
-
   useEffect(() => {
     if (isOpen) {
       setActiveTab(initialTab);
       setLocalError(null);
     }
   }, [isOpen, initialTab]);
-
-  useEffect(() => {
-    if (!isCapturingTab) {
-      setTabCaptureSeconds(0);
-      return;
-    }
-    setTabCaptureSeconds(0);
-    const id = window.setInterval(() => {
-      setTabCaptureSeconds((prev) => prev + 1);
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [isCapturingTab]);
 
   const cleanupRecordingResources = () => {
     if (timerRef.current !== null) {
@@ -303,15 +266,11 @@ export function AddSongModal({
   useEffect(() => {
     if (!isOpen) {
       cleanupRecordingResources();
+      setSongInput('');
       setSelectedFile(null);
       setSongTitle('');
       setSongArtist('');
-      setStartSecInput('');
-      setEndSecInput('');
-      setUsePolyphonicSeparation(true);
-      setLinkInput('');
       setRecordSeconds(0);
-      setTabCaptureSeconds(0);
       setLocalError(null);
     }
     return () => {
@@ -322,21 +281,43 @@ export function AddSongModal({
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !isBusy && !isCapturingTab) {
+      if (event.key === 'Escape' && !isBusy && !isRecording) {
         onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, isBusy, isCapturingTab, onClose]);
+  }, [isOpen, isBusy, isRecording, onClose]);
 
-  const parsedLink = useMemo(() => parseLinkPreview(linkInput), [linkInput]);
+  const parsedLink = useMemo(() => parseLinkPreview(songInput), [songInput]);
 
   if (!isOpen) return null;
 
   const clampedProgress = Math.max(0, Math.min(100, Math.round(progress)));
   const combinedError = localError || error;
-  const isLocked = isBusy || isCapturingTab;
+  const isLocked = isBusy || isRecording;
+  const isDirectAudioUrl = parsedLink?.kind === 'audio_url';
+  const isSpotifyEmbed = parsedLink?.kind === 'spotify';
+
+  const handleSongOrLinkSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
+    const trimmed = songInput.trim();
+    if (!trimmed) {
+      setLocalError('Enter a song name, YouTube link, or Spotify link first.');
+      return;
+    }
+    setLocalError(null);
+
+    if (isDirectAudioUrl && onTranscribeUrl) {
+      const targetUrl = parsedLink?.normalizedUrl ?? trimmed;
+      void onTranscribeUrl(targetUrl, { difficulty });
+      return;
+    }
+
+    if (onGenerateFromSongOrLink) {
+      void onGenerateFromSongOrLink(trimmed, difficulty);
+    }
+  };
 
   const handleFilePicked = (file: File | null) => {
     if (!file) return;
@@ -351,32 +332,15 @@ export function AddSongModal({
   const handleUploadSubmit = (event: React.FormEvent) => {
     event.preventDefault();
     if (!selectedFile) {
-      setLocalError('Please select an audio file (.mp3, .wav, .m4a, .flac, or .ogg).');
+      setLocalError('Please choose an audio file (.mp3, .wav, .m4a, .flac, or .ogg).');
       return;
     }
-
-    const startSec = parseOptionalSeconds(startSecInput);
-    const endSec = parseOptionalSeconds(endSecInput);
-    if (startSec === 'invalid' || endSec === 'invalid') {
-      setLocalError('Clip range values must be valid non-negative numbers in seconds.');
-      return;
-    }
-    if (startSec !== undefined && endSec !== undefined && endSec <= startSec) {
-      setLocalError('End time must be greater than start time.');
-      return;
-    }
-
     setLocalError(null);
-    const meta: TranscribeMeta = {
+    void onTranscribeFile(selectedFile, {
       title: songTitle.trim() || undefined,
       artist: songArtist.trim() || undefined,
       difficulty,
-      usePolyphonicSeparation,
-    };
-    if (startSec !== undefined) meta.startSec = startSec;
-    if (endSec !== undefined) meta.endSec = endSec;
-
-    void onTranscribeFile(selectedFile, meta);
+    });
   };
 
   const handleStartRecording = async () => {
@@ -411,16 +375,23 @@ export function AddSongModal({
         const blob = new Blob(chunksRef.current, { type: mimeType });
         cleanupRecordingResources();
         if (blob.size === 0) {
-          setLocalError('No audio was captured. Please try humming or playing closer to the mic.');
+          setLocalError(
+            'No audio was captured. Try humming or playing closer to your microphone.',
+          );
           return;
         }
-        const ext = mimeType.includes('mp4') ? 'm4a' : mimeType.includes('ogg') ? 'ogg' : 'webm';
-        const recordedFile = new File([blob], `mic-recording.${ext}`, { type: mimeType });
+        const ext = mimeType.includes('mp4')
+          ? 'm4a'
+          : mimeType.includes('ogg')
+            ? 'ogg'
+            : 'webm';
+        const recordedFile = new File([blob], `mic-recording.${ext}`, {
+          type: mimeType,
+        });
         void onTranscribeFile(recordedFile, {
           title: songTitle.trim() || 'Recorded Melody',
           artist: songArtist.trim() || 'Mic Recording',
           difficulty,
-          usePolyphonicSeparation: false,
         });
       };
 
@@ -435,7 +406,7 @@ export function AddSongModal({
       const message =
         err instanceof Error && err.name === 'NotAllowedError'
           ? 'Microphone permission was blocked. Allow microphone access in your browser settings and try again.'
-          : 'Could not access your microphone. Please check device permissions and try again.';
+          : 'Could not access your microphone. Check device permissions and try again.';
       setLocalError(message);
     }
   };
@@ -447,39 +418,6 @@ export function AddSongModal({
     } else {
       cleanupRecordingResources();
     }
-  };
-
-  const handleStartTabCapture = () => {
-    if (!onCaptureTabAudio) return;
-    setLocalError(null);
-    const sourcePlatform =
-      parsedLink?.kind === 'youtube' ||
-      parsedLink?.kind === 'spotify' ||
-      parsedLink?.kind === 'audio_url'
-        ? parsedLink.kind
-        : undefined;
-
-    void onCaptureTabAudio({
-      title: songTitle.trim() || undefined,
-      difficulty,
-      embedUrl: parsedLink?.embedUrl,
-      sourceUrl: parsedLink?.normalizedUrl,
-      sourcePlatform,
-    });
-  };
-
-  const handleTranscribeUrlClick = () => {
-    if (!onTranscribeUrl) return;
-    const targetUrl = parsedLink?.normalizedUrl ?? linkInput.trim();
-    if (!targetUrl) {
-      setLocalError('Paste a direct .mp3, .wav, .m4a, .ogg, or .flac URL first.');
-      return;
-    }
-    setLocalError(null);
-    void onTranscribeUrl(targetUrl, {
-      title: songTitle.trim() || undefined,
-      difficulty,
-    });
   };
 
   const handleJsonImportChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -498,7 +436,7 @@ export function AddSongModal({
   const renderDifficultySelector = () => (
     <div className="modal-field">
       <span className="control-label">Difficulty</span>
-      <div className="segmented-control" role="group" aria-label="Transcription difficulty">
+      <div className="segmented-control" role="group" aria-label="Difficulty level">
         {DIFFICULTIES.map((item) => {
           const active = difficulty === item.id;
           return (
@@ -517,9 +455,6 @@ export function AddSongModal({
       </div>
     </div>
   );
-
-  const isDirectAudioUrl = parsedLink?.kind === 'audio_url';
-  const isSpotifyEmbed = parsedLink?.kind === 'spotify';
 
   return (
     <div
@@ -554,265 +489,42 @@ export function AddSongModal({
           </button>
         </div>
 
-        <div className="modal-tabs" role="tablist" aria-label="Add song method">
+        <div className="modal-tabs modal-tabs-two" role="tablist" aria-label="Add song method">
           <button
             type="button"
             role="tab"
-            className={`modal-tab${activeTab === 'upload' ? ' is-active' : ''}`}
-            aria-selected={activeTab === 'upload'}
-            disabled={isCapturingTab}
+            className={`modal-tab${activeTab === 'song' ? ' is-active' : ''}`}
+            aria-selected={activeTab === 'song'}
+            disabled={isRecording}
             onClick={() => {
               setLocalError(null);
-              setActiveTab('upload');
+              setActiveTab('song');
+            }}
+          >
+            <Search size={15} aria-hidden="true" />
+            <span>Song Name or Link</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className={`modal-tab${activeTab === 'audio' ? ' is-active' : ''}`}
+            aria-selected={activeTab === 'audio'}
+            onClick={() => {
+              setLocalError(null);
+              setActiveTab('audio');
             }}
           >
             <Upload size={15} aria-hidden="true" />
-            <span>Upload Audio</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className={`modal-tab${activeTab === 'record' ? ' is-active' : ''}`}
-            aria-selected={activeTab === 'record'}
-            disabled={isCapturingTab}
-            onClick={() => {
-              setLocalError(null);
-              setActiveTab('record');
-            }}
-          >
-            <Mic size={15} aria-hidden="true" />
-            <span>Hum / Record</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className={`modal-tab${activeTab === 'link' ? ' is-active' : ''}`}
-            aria-selected={activeTab === 'link'}
-            onClick={() => {
-              setLocalError(null);
-              setActiveTab('link');
-            }}
-          >
-            <Link2 size={15} aria-hidden="true" />
-            <span>Link / Tab Audio</span>
+            <span>Upload Audio or Hum</span>
           </button>
         </div>
 
         <div className="modal-body">
-          {activeTab === 'upload' && (
-            <form className="modal-form" onSubmit={handleUploadSubmit}>
-              <div
-                className={`upload-dropzone${isDragging ? ' is-dragging' : ''}${selectedFile ? ' has-file' : ''}`}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setIsDragging(true);
-                }}
-                onDragLeave={() => setIsDragging(false)}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setIsDragging(false);
-                  const dropped = e.dataTransfer.files?.[0] ?? null;
-                  handleFilePicked(dropped);
-                }}
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  className="sr-only"
-                  aria-label="Choose audio file"
-                  accept=".mp3,.wav,.m4a,.flac,.ogg,audio/*"
-                  disabled={isBusy}
-                  onChange={(e) => handleFilePicked(e.target.files?.[0] ?? null)}
-                />
-                <Upload size={22} className="dropzone-icon" aria-hidden="true" />
-                {selectedFile ? (
-                  <div className="dropzone-copy">
-                    <strong>{selectedFile.name}</strong>
-                    <span>
-                      {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB · Click to replace
-                    </span>
-                  </div>
-                ) : (
-                  <div className="dropzone-copy">
-                    <strong>Drop an audio file or tap to browse</strong>
-                    <span>Supports .mp3, .wav, .m4a, .flac, .ogg · 100% local DSP</span>
-                  </div>
-                )}
-              </div>
-
-              <div className="modal-field-row">
-                <label className="modal-field">
-                  <span className="control-label">Song Title (Optional)</span>
-                  <input
-                    type="text"
-                    className="studio-input"
-                    placeholder="e.g. Tum Hi Ho"
-                    value={songTitle}
-                    disabled={isBusy}
-                    onChange={(e) => setSongTitle(e.target.value)}
-                  />
-                </label>
-                <label className="modal-field">
-                  <span className="control-label">Artist (Optional)</span>
-                  <input
-                    type="text"
-                    className="studio-input"
-                    placeholder="e.g. Arijit Singh"
-                    value={songArtist}
-                    disabled={isBusy}
-                    onChange={(e) => setSongArtist(e.target.value)}
-                  />
-                </label>
-              </div>
-
-              <div className="modal-field">
-                <div className="modal-label-row">
-                  <span className="control-label">Clip Range (Optional · Seconds)</span>
-                  <span className="clip-range-hint">Extract just a 30s chorus or intro</span>
-                </div>
-                <div className="clip-range-grid">
-                  <label className="clip-range-field">
-                    <span className="clip-range-sublabel">Start (sec)</span>
-                    <input
-                      type="number"
-                      min={0}
-                      step={1}
-                      inputMode="numeric"
-                      className="studio-input"
-                      placeholder="0"
-                      aria-label="Clip start seconds"
-                      value={startSecInput}
-                      disabled={isBusy}
-                      onChange={(e) => setStartSecInput(e.target.value)}
-                    />
-                  </label>
-                  <label className="clip-range-field">
-                    <span className="clip-range-sublabel">End (sec)</span>
-                    <input
-                      type="number"
-                      min={0}
-                      step={1}
-                      inputMode="numeric"
-                      className="studio-input"
-                      placeholder="e.g. 45"
-                      aria-label="Clip end seconds"
-                      value={endSecInput}
-                      disabled={isBusy}
-                      onChange={(e) => setEndSecInput(e.target.value)}
-                    />
-                  </label>
-                </div>
-              </div>
-
-              <div className="modal-field">
-                <span className="control-label">
-                  <Sliders size={12} className="inline-label-icon" aria-hidden="true" /> Separation Mode
-                </span>
-                <div
-                  className="segmented-control separation-toggle"
-                  role="group"
-                  aria-label="Audio separation mode"
-                >
-                  <button
-                    type="button"
-                    className={`segmented-btn separation-option${usePolyphonicSeparation ? ' is-active' : ''}`}
-                    aria-pressed={usePolyphonicSeparation}
-                    disabled={isBusy}
-                    onClick={() => setUsePolyphonicSeparation(true)}
-                  >
-                    Full Mix — Strip Drums &amp; Chords
-                  </button>
-                  <button
-                    type="button"
-                    className={`segmented-btn separation-option${!usePolyphonicSeparation ? ' is-active' : ''}`}
-                    aria-pressed={!usePolyphonicSeparation}
-                    disabled={isBusy}
-                    onClick={() => setUsePolyphonicSeparation(false)}
-                  >
-                    Solo Vocal / Clean Flute
-                  </button>
-                </div>
-              </div>
-
-              {renderDifficultySelector()}
-
-              <div className="modal-actions">
-                <button
-                  type="submit"
-                  className="btn-primary"
-                  disabled={isBusy || !selectedFile}
-                >
-                  <Sparkles size={16} aria-hidden="true" />
-                  <span>{isBusy ? 'Transcribing…' : 'Convert to Sargam'}</span>
-                </button>
-              </div>
-            </form>
-          )}
-
-          {activeTab === 'record' && (
-            <div className="modal-form">
-              <div className="record-panel">
-                <div className="record-status-row">
-                  <span
-                    className={`record-dot${isRecording ? ' is-live' : ''}`}
-                    aria-hidden="true"
-                  />
-                  <span className="record-timer" data-testid="record-timer">
-                    {formatDuration(recordSeconds)}
-                  </span>
-                  <span className="record-hint">
-                    {isRecording
-                      ? 'Recording live… hum or play a clear melody'
-                      : 'Hum, sing, or play a melody into your microphone (clean solo mode)'}
-                  </span>
-                </div>
-
-                <div className="record-actions">
-                  {!isRecording ? (
-                    <button
-                      type="button"
-                      className="btn-primary"
-                      disabled={isBusy}
-                      onClick={() => void handleStartRecording()}
-                    >
-                      <Mic size={16} aria-hidden="true" />
-                      <span>Start Recording</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn-danger"
-                      onClick={handleStopRecording}
-                    >
-                      <Square size={15} fill="currentColor" aria-hidden="true" />
-                      <span>Stop &amp; Convert</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <label className="modal-field">
-                <span className="control-label">Title (Optional)</span>
-                <input
-                  type="text"
-                  className="studio-input"
-                  placeholder="e.g. Morning Alap Hum"
-                  value={songTitle}
-                  disabled={isBusy || isRecording}
-                  onChange={(e) => setSongTitle(e.target.value)}
-                />
-              </label>
-
-              {renderDifficultySelector()}
-            </div>
-          )}
-
-          {activeTab === 'link' && (
-            <div className="modal-form">
+          {activeTab === 'song' && (
+            <form className="modal-form" onSubmit={handleSongOrLinkSubmit}>
               <label className="modal-field">
                 <div className="modal-label-row">
-                  <span className="control-label">YouTube, Spotify, or Direct Audio URL</span>
+                  <span className="control-label">Song Name or Link</span>
                   {parsedLink && (
                     <span
                       className={`platform-chip platform-${parsedLink.kind}`}
@@ -825,10 +537,10 @@ export function AddSongModal({
                 <input
                   type="text"
                   className="studio-input"
-                  placeholder="Paste https://youtu.be/... , Spotify link, or direct .mp3 / .wav URL"
-                  value={linkInput}
-                  disabled={isLocked}
-                  onChange={(e) => setLinkInput(e.target.value)}
+                  placeholder="e.g. The Mountain by Gorillaz, Tum Hi Ho, or YouTube / Spotify link"
+                  value={songInput}
+                  disabled={isBusy}
+                  onChange={(e) => setSongInput(e.target.value)}
                 />
               </label>
 
@@ -848,127 +560,160 @@ export function AddSongModal({
                 </div>
               )}
 
-              <label className="modal-field">
-                <span className="control-label">Song Title (Optional)</span>
-                <input
-                  type="text"
-                  className="studio-input"
-                  placeholder="e.g. Kesariya Flute Cover"
-                  value={songTitle}
-                  disabled={isLocked}
-                  onChange={(e) => setSongTitle(e.target.value)}
-                />
-              </label>
-
               {renderDifficultySelector()}
 
-              {isDirectAudioUrl && onTranscribeUrl && (
-                <div className="tab-capture-card">
-                  <p className="tab-capture-hint">
-                    Direct audio file detected — fetch and analyze it locally in your browser.
-                  </p>
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    disabled={isLocked}
-                    onClick={handleTranscribeUrlClick}
-                  >
-                    <Globe size={16} aria-hidden="true" />
-                    <span>{isBusy ? 'Analyzing URL…' : 'Fetch & Analyze URL'}</span>
-                  </button>
-                </div>
-              )}
-
-              <div className="tab-capture-card" data-testid="tab-capture-panel">
-                {canCaptureTab ? (
-                  <>
-                    <p className="tab-capture-hint">
-                      Share the browser tab playing YouTube or Spotify with &lsquo;Share tab
-                      audio&rsquo; checked — 100% local DSP, zero API keys!
-                    </p>
-
-                    {isCapturingTab ? (
-                      <div className="tab-capture-live">
-                        <div className="record-status-row">
-                          <span className="record-dot is-live" aria-hidden="true" />
-                          <span className="record-timer" data-testid="tab-capture-timer">
-                            {formatDuration(tabCaptureSeconds)}
-                          </span>
-                          <span className="record-hint">Capturing tab audio…</span>
-                        </div>
-                        <button
-                          type="button"
-                          className="btn-danger"
-                          onClick={onStopTabCapture}
-                        >
-                          <Square size={15} fill="currentColor" aria-hidden="true" />
-                          <span>Stop &amp; Convert</span>
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        className="btn-primary"
-                        disabled={isBusy || !onCaptureTabAudio}
-                        onClick={handleStartTabCapture}
-                      >
-                        <MonitorPlay size={16} aria-hidden="true" />
-                        <span>Capture Playing Tab Audio</span>
-                      </button>
-                    )}
-                  </>
-                ) : (
-                  <div className="tab-capture-mobile-hint" data-testid="tab-capture-unsupported">
-                    <p className="tab-capture-hint">
-                      Tab audio capture requires a desktop browser (Chrome or Edge). On mobile, use{' '}
-                      <strong>Upload Audio</strong> or <strong>Hum / Record</strong> to transcribe
-                      100% locally.
-                    </p>
-                    <div className="tab-capture-fallback-actions">
-                      <button
-                        type="button"
-                        className="btn-secondary"
-                        disabled={isBusy}
-                        onClick={() => setActiveTab('upload')}
-                      >
-                        <Upload size={14} aria-hidden="true" />
-                        <span>Go to Upload Audio</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-secondary"
-                        disabled={isBusy}
-                        onClick={() => setActiveTab('record')}
-                      >
-                        <Mic size={14} aria-hidden="true" />
-                        <span>Go to Hum / Record</span>
-                      </button>
-                    </div>
-                  </div>
-                )}
+              <div className="modal-actions modal-actions-full">
+                <button
+                  type="submit"
+                  className="btn-primary btn-full"
+                  disabled={isBusy || !songInput.trim()}
+                >
+                  <Sparkles size={16} aria-hidden="true" />
+                  <span>{isBusy ? 'Generating Sheet…' : 'Get Sargam Sheet'}</span>
+                </button>
               </div>
 
-              {onImportJson && (
-                <div className="modal-actions modal-actions-split">
+              {aiBackendReady === false && (
+                <p className="modal-static-note" data-testid="ai-backend-static-note">
+                  <Info size={14} aria-hidden="true" />
+                  <span>
+                    Instant Song &amp; Link AI activates when deployed on Vercel. Upload
+                    Audio &amp; Hum work right now!
+                  </span>
+                </p>
+              )}
+            </form>
+          )}
+
+          {activeTab === 'audio' && (
+            <div className="modal-form">
+              <form className="modal-form" onSubmit={handleUploadSubmit}>
+                <div
+                  className={`upload-dropzone${isDragging ? ' is-dragging' : ''}${selectedFile ? ' has-file' : ''}`}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setIsDragging(true);
+                  }}
+                  onDragLeave={() => setIsDragging(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setIsDragging(false);
+                    const dropped = e.dataTransfer.files?.[0] ?? null;
+                    handleFilePicked(dropped);
+                  }}
+                  onClick={() => {
+                    if (!isLocked) fileInputRef.current?.click();
+                  }}
+                >
                   <input
-                    ref={jsonInputRef}
+                    ref={fileInputRef}
                     type="file"
                     className="sr-only"
-                    accept=".json,application/json"
-                    aria-label="Import Sargam JSON file"
-                    onChange={(e) => void handleJsonImportChange(e)}
-                  />
-                  <button
-                    type="button"
-                    className="btn-secondary"
+                    aria-label="Choose audio file"
+                    accept=".mp3,.wav,.m4a,.flac,.ogg,audio/*"
                     disabled={isLocked}
-                    onClick={() => jsonInputRef.current?.click()}
+                    onChange={(e) => handleFilePicked(e.target.files?.[0] ?? null)}
+                  />
+                  <Upload size={22} className="dropzone-icon" aria-hidden="true" />
+                  {selectedFile ? (
+                    <div className="dropzone-copy">
+                      <strong>{selectedFile.name}</strong>
+                      <span>
+                        {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB · Click to
+                        replace
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="dropzone-copy">
+                      <strong>Drop any full-length song or tap to browse</strong>
+                      <span>Supports .mp3, .wav, .m4a, .flac, .ogg</span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="modal-field-row">
+                  <label className="modal-field">
+                    <span className="control-label">Song Title (Optional)</span>
+                    <input
+                      type="text"
+                      className="studio-input"
+                      placeholder="e.g. Tum Hi Ho"
+                      value={songTitle}
+                      disabled={isLocked}
+                      onChange={(e) => setSongTitle(e.target.value)}
+                    />
+                  </label>
+                  <label className="modal-field">
+                    <span className="control-label">Artist (Optional)</span>
+                    <input
+                      type="text"
+                      className="studio-input"
+                      placeholder="e.g. Arijit Singh"
+                      value={songArtist}
+                      disabled={isLocked}
+                      onChange={(e) => setSongArtist(e.target.value)}
+                    />
+                  </label>
+                </div>
+
+                {renderDifficultySelector()}
+
+                <div className="modal-actions modal-actions-full">
+                  <button
+                    type="submit"
+                    className="btn-primary btn-full"
+                    disabled={isLocked || !selectedFile}
                   >
-                    <FileJson size={15} aria-hidden="true" />
-                    <span>Import JSON</span>
+                    <Sparkles size={16} aria-hidden="true" />
+                    <span>{isBusy ? 'Transcribing…' : 'Convert to Sargam'}</span>
                   </button>
                 </div>
-              )}
+              </form>
+
+              <div className="modal-divider" role="separator">
+                <span>or</span>
+              </div>
+
+              <div className="record-panel">
+                <div className="record-header-label">Hum or Sing a Melody</div>
+                <div className="record-status-row">
+                  <span
+                    className={`record-dot${isRecording ? ' is-live' : ''}`}
+                    aria-hidden="true"
+                  />
+                  <span className="record-timer" data-testid="record-timer">
+                    {formatDuration(recordSeconds)}
+                  </span>
+                  <span className="record-hint">
+                    {isRecording
+                      ? 'Listening… hum, sing, or play clearly'
+                      : 'Record a quick melody straight from your microphone'}
+                  </span>
+                </div>
+
+                <div className="record-actions">
+                  {!isRecording ? (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      disabled={isBusy}
+                      onClick={() => void handleStartRecording()}
+                    >
+                      <Mic size={15} aria-hidden="true" />
+                      <span>Hum or Sing</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn-danger"
+                      onClick={handleStopRecording}
+                    >
+                      <Square size={15} fill="currentColor" aria-hidden="true" />
+                      <span>Stop &amp; Convert</span>
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
           )}
 
@@ -976,7 +721,7 @@ export function AddSongModal({
             <div className="modal-progress-box" role="status" aria-live="polite">
               <div className="modal-progress-header">
                 <span className="modal-progress-stage">
-                  {progressStage || 'Processing audio…'}
+                  {progressStage || 'Working on your Sargam sheet…'}
                 </span>
                 <span className="modal-progress-pct">{clampedProgress}%</span>
               </div>
@@ -1002,6 +747,28 @@ export function AddSongModal({
             </div>
           )}
         </div>
+
+        {onImportJson && (
+          <div className="modal-footer">
+            <input
+              ref={jsonInputRef}
+              type="file"
+              className="sr-only"
+              accept=".json,application/json"
+              aria-label="Import Sargam JSON file"
+              onChange={(e) => void handleJsonImportChange(e)}
+            />
+            <button
+              type="button"
+              className="btn-ghost-compact"
+              disabled={isLocked}
+              onClick={() => jsonInputRef.current?.click()}
+            >
+              <FileJson size={14} aria-hidden="true" />
+              <span>Import JSON</span>
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

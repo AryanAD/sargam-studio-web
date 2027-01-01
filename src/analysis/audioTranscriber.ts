@@ -127,7 +127,7 @@ function sliceMonoAndResample(
   audioBuffer: AudioBuffer,
   startSec = 0,
   endSec?: number,
-  maxDurationSec = 180,
+  maxDurationSec = 420,
 ): { samples: Float32Array; sampleRate: number } {
   const srcRate = audioBuffer.sampleRate;
   const safeStart = Math.max(0, Number.isFinite(startSec) ? startSec : 0);
@@ -696,7 +696,7 @@ export async function transcribeAudioBuffer(
   audioBuffer: AudioBuffer,
   options: TranscribeOptions,
 ): Promise<SongDocumentV2> {
-  const maxDurationSec = options.maxDurationSec ?? 180;
+  const maxDurationSec = options.maxDurationSec ?? 420;
   const usePolyphonic = options.usePolyphonicSeparation !== false;
 
   // Stage 1: Clip slicing + Mid-Side center extraction (polyphonic) or mono mix (solo)
@@ -817,7 +817,19 @@ export async function transcribeAudioFile(
   options.onProgress?.(0.02, 'Decoding audio file');
   let arrayBuffer: ArrayBuffer;
   try {
-    arrayBuffer = await file.arrayBuffer();
+    if (typeof file.arrayBuffer === 'function') {
+      arrayBuffer = await file.arrayBuffer();
+    } else {
+      arrayBuffer = await new Promise<ArrayBuffer>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (reader.result instanceof ArrayBuffer) resolve(reader.result);
+          else reject(new Error('Failed to read file'));
+        };
+        reader.onerror = () => reject(new Error('Failed to read file'));
+        reader.readAsArrayBuffer(file);
+      });
+    }
   } catch {
     throw new Error(`Could not read audio file "${file.name}".`);
   }

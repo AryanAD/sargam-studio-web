@@ -3,14 +3,16 @@ import { midiToFreq } from '../../music/swaras';
 import { validateSongDocument } from '../../music/validator';
 import {
   SALIENCE_NUM_BINS,
-  captureTabAudioToFile,
+  checkAiBackendHealth,
   computeSalienceMatrix,
   extractCenterLead,
   fetchDirectAudioAsFile,
   fft,
   ifft,
-  isTabAudioCaptureSupported,
   parseSongLink,
+  prepareAudioForApiUpload,
+  requestSargamFromAudio,
+  requestSargamFromSongOrLink,
   separateHarmonic,
   trackMelodyViterbi,
   transcribeAudioBuffer,
@@ -449,37 +451,10 @@ describe('parseSongLink', () => {
   });
 });
 
-describe('tabCapture & directAudioFetch', () => {
+describe('directAudioFetch & apiClient', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
-  });
-
-  it('reports tab audio capture support accurately and rejects gracefully when unsupported', async () => {
-    vi.stubGlobal('navigator', {});
-    expect(isTabAudioCaptureSupported()).toBe(false);
-    await expect(captureTabAudioToFile()).rejects.toThrow(/not supported/i);
-  });
-
-  it('throws a clear error if user forgets to tick "Share tab audio"', async () => {
-    const stopSpy = vi.fn();
-    const fakeStream = {
-      getAudioTracks: () => [],
-      getVideoTracks: () => [{ stop: stopSpy }],
-      getTracks: () => [{ stop: stopSpy }],
-      removeTrack: vi.fn(),
-    };
-
-    vi.stubGlobal('navigator', {
-      mediaDevices: {
-        getDisplayMedia: vi.fn().mockResolvedValue(fakeStream),
-      },
-    });
-    vi.stubGlobal('MediaRecorder', class {});
-
-    expect(isTabAudioCaptureSupported()).toBe(true);
-    await expect(captureTabAudioToFile()).rejects.toThrow(/Share tab audio/i);
-    expect(stopSpy).toHaveBeenCalledTimes(1);
   });
 
   it('fetches direct audio URLs as a File and surfaces polite CORS errors', async () => {
@@ -501,5 +476,111 @@ describe('tabCapture & directAudioFetch', () => {
     await expect(
       fetchDirectAudioAsFile('https://blocked.example.com/song.mp3'),
     ).rejects.toThrow(/CORS/i);
+  });
+
+  it('prepareAudioForApiUpload passes small compressed MP3 through without downsampling', async () => {
+    const bytes = new Uint8Array([0x49, 0x44, 0x33, 0x03, 0x00, 0x00]);
+    const mp3 = new File([bytes], 'kesariya.mp3', { type: 'audio/mpeg' });
+    const prepared = await prepareAudioForApiUpload(mp3);
+    expect(prepared.downsampled).toBe(false);
+    expect(prepared.mimeType).toBe('audio/mpeg');
+    expect(prepared.audioBase64).toBe(Buffer.from(bytes).toString('base64'));
+  });
+
+  it('prepareAudioForApiUpload downsamples WAV/large audio to 8 kHz 16-bit mono PCM WAV', async () => {
+    const syntheticBuf = createSyntheticAudioBuffer(
+      [{ midi: 62, durationSec: 0.5, gapAfterSec: 0.05 }],
+      44100,
+    );
+    class FakeAudioContext {
+      async decodeAudioData() {
+        return syntheticBuf;
+      }
+      async close() {}
+    }
+    vi.stubGlobal('AudioContext', FakeAudioContext);
+
+    const wavFile = new File([new Uint8Array(64)], 'long-recording.wav', { type: 'audio/wav' });
+    const prepared = await prepareAudioForApiUpload(wavFile);
+    expect(prepared.downsampled).toBe(true);
+    expect(prepared.mimeType).toBe('audio/wav');
+
+    const decodedBytes = Buffer.from(prepared.audioBase64, 'base64');
+    // RIFF....WAVE header + 8000 Hz sample rate at bytes 24..27 (little-endian)
+    expect(decodedBytes.subarray(0, 4).toString('ascii')).toBe('RIFF');
+    expect(decodedBytes.subarray(8, 12).toString('ascii')).toBe('WAVE');
+    expect(decodedBytes.readUInt32LE(24)).toBe(8000);
+    expect(decodedBytes.readUInt16LE(22)).toBe(1); // mono
+    expect(decodedBytes.readUInt16LE(34)).toBe(16); // 16-bit PCM
+  });
+
+  it('checkAiBackendHealth returns available/aiReady cleanly and never throws on network failure', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ ok: true, aiReady: true, model: 'gemini-2.5-flash' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const healthy = await checkAiBackendHealth();
+    expect(healthy).toEqual({ available: true, aiReady: true, model: 'gemini-2.5-flash' });
+
+    vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const offline = await checkAiBackendHealth();
+    expect(offline).toEqual({ available: false, aiReady: false });
+  });
+
+  it('requestSargamFromSongOrLink validates response and formats 429/503 errors cleanly', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: 'Rate limit', retryAfterSec: 120 }), {
+        status: 429,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    await expect(
+      requestSargamFromSongOrLink({ input: 'Kesariya', difficulty: 'beginner' }),
+    ).rejects.toThrow(/2 minutes/i);
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: 'Set GEMINI_API_KEY on Vercel' }), {
+        status: 503,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    await expect(
+      requestSargamFromSongOrLink({ input: 'Kesariya', difficulty: 'beginner' }),
+    ).rejects.toThrow(/GEMINI_API_KEY/i);
+  });
+
+  it('requestSargamFromAudio falls back seamlessly to offline browser DSP when backend is unavailable', async () => {
+    const syntheticBuf = createSyntheticAudioBuffer([
+      { midi: 62, durationSec: 0.5, gapAfterSec: 0.05 },
+      { midi: 64, durationSec: 0.5, gapAfterSec: 0.05 },
+      { midi: 66, durationSec: 0.5, gapAfterSec: 0.05 },
+      { midi: 69, durationSec: 0.5, gapAfterSec: 0.05 },
+    ]);
+    class FakeAudioContext {
+      async decodeAudioData() {
+        return syntheticBuf;
+      }
+      async close() {}
+    }
+    vi.stubGlobal('AudioContext', FakeAudioContext);
+
+    // /api/health returns 404 (e.g. GitHub Pages static host without backend)
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response('Not Found', { status: 404 }));
+
+    const file = new File([new Uint8Array([1, 2, 3, 4])], 'offline-test.mp3', {
+      type: 'audio/mpeg',
+    });
+    const doc = await requestSargamFromAudio(file, {
+      difficulty: 'beginner',
+      tonicOverrideMidi: 62,
+      usePolyphonicSeparation: false,
+    });
+
+    expect(() => validateSongDocument(doc)).not.toThrow();
+    expect(doc.sourceType).toBe('upload_browser');
+    const swaras = doc.sections.flatMap((s) => s.notes.map((n) => n.swaraKey));
+    expect(swaras).toEqual(['S', 'R', 'G', 'P']);
   });
 });
