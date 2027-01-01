@@ -14,59 +14,156 @@ export interface InstrumentVoice {
   ): void;
   releaseAll(time?: number): void;
   dispose(): void;
+  isLoaded?(): boolean;
+  isLoading?(): boolean;
+}
+
+export interface InstrumentVoiceOptions {
+  onLoadingChange?: (loading: boolean) => void;
 }
 
 const LIMITER_THRESHOLD_DB = -2;
 
+export const SALAMANDER_PIANO_BASE_URL =
+  'https://tonejs.github.io/audio/salamander/';
+
+const SALAMANDER_PIANO_URLS: Record<string, string> = {
+  C3: 'C3.mp3',
+  'D#3': 'Ds3.mp3',
+  'F#3': 'Fs3.mp3',
+  A3: 'A3.mp3',
+  C4: 'C4.mp3',
+  'D#4': 'Ds4.mp3',
+  'F#4': 'Fs4.mp3',
+  A4: 'A4.mp3',
+  C5: 'C5.mp3',
+  'D#5': 'Ds5.mp3',
+  'F#5': 'Fs5.mp3',
+  A5: 'A5.mp3',
+  C6: 'C6.mp3',
+};
+
+export const NYLON_GUITAR_BASE_URL =
+  'https://gleitz.github.io/midi-js-soundfonts/MusyngKite/acoustic_guitar_nylon-mp3/';
+
+const NYLON_GUITAR_URLS: Record<string, string> = {
+  E2: 'E2.mp3',
+  G2: 'G2.mp3',
+  Bb2: 'Bb2.mp3',
+  Db3: 'Db3.mp3',
+  E3: 'E3.mp3',
+  G3: 'G3.mp3',
+  Bb3: 'Bb3.mp3',
+  Db4: 'Db4.mp3',
+  E4: 'E4.mp3',
+  G4: 'G4.mp3',
+  Bb4: 'Bb4.mp3',
+  Db5: 'Db5.mp3',
+  E5: 'E5.mp3',
+};
+
+export const RECORDER_BASE_URL =
+  'https://gleitz.github.io/midi-js-soundfonts/MusyngKite/recorder-mp3/';
+
+const RECORDER_URLS: Record<string, string> = {
+  C4: 'C4.mp3',
+  Eb4: 'Eb4.mp3',
+  Gb4: 'Gb4.mp3',
+  A4: 'A4.mp3',
+  C5: 'C5.mp3',
+  Eb5: 'Eb5.mp3',
+  Gb5: 'Gb5.mp3',
+  A5: 'A5.mp3',
+  C6: 'C6.mp3',
+};
+
 /**
- * Bright-warm harmonic acoustic/electric piano voice.
- *
+ * Real Salamander Concert Grand Piano (`Tone.Sampler` covering C3–C6).
  * Signal graph:
- *   primary  (PolySynth triangle, attack 8ms, decay 1.1s, sustain 0.35, release 0.45s) ──┐
- *   overtone (PolySynth sine @ 2x freq, -16 dB)                                        ──┼──> toneFilter (LP 4200 Hz) -> masterGain -> Reverb -> Limiter -> Destination
+ *   Salamander Sampler (release 1.2s) -> masterGain -> Reverb (wet 0.14) -> Limiter (-2 dB) -> Destination
+ * Keeps a warm clean fallback PolySynth ONLY until samples finish loading or if offline.
  */
 export class PianoSynth implements InstrumentVoice {
-  private readonly primary: Tone.PolySynth<Tone.Synth>;
-  private readonly overtone: Tone.PolySynth<Tone.Synth>;
-  private readonly toneFilter: Tone.Filter;
+  private readonly sampler: Tone.Sampler | null;
+  private readonly fallback: Tone.PolySynth<Tone.Synth>;
+  private readonly fallbackFilter: Tone.Filter;
   private readonly masterGain: Tone.Gain;
   private readonly reverb: Tone.Reverb;
   private readonly limiter: Tone.Limiter;
+  private readonly onLoadingChange?: (loading: boolean) => void;
+
+  private sampleLoaded = false;
+  private loading = false;
   private disposed = false;
 
-  constructor() {
+  constructor(options?: InstrumentVoiceOptions) {
+    this.onLoadingChange = options?.onLoadingChange;
+
     this.limiter = new Tone.Limiter(LIMITER_THRESHOLD_DB).toDestination();
     this.reverb = new Tone.Reverb({
-      decay: 1.6,
-      wet: 0.16,
+      decay: 1.7,
+      wet: 0.14,
     }).connect(this.limiter);
-    this.masterGain = new Tone.Gain(0.82).connect(this.reverb);
-    this.toneFilter = new Tone.Filter({
+    this.masterGain = new Tone.Gain(0.88).connect(this.reverb);
+
+    this.sampler = this.createSampler();
+
+    this.fallbackFilter = new Tone.Filter({
       type: 'lowpass',
-      frequency: 4200,
+      frequency: 3600,
       Q: 0.7,
     }).connect(this.masterGain);
 
-    this.primary = new Tone.PolySynth(Tone.Synth, {
+    this.fallback = new Tone.PolySynth(Tone.Synth, {
       oscillator: { type: 'triangle' },
       envelope: {
         attack: 0.008,
         decay: 1.1,
-        sustain: 0.35,
+        sustain: 0.3,
         release: 0.45,
       },
-    }).connect(this.toneFilter);
+    }).connect(this.fallbackFilter);
+  }
 
-    this.overtone = new Tone.PolySynth(Tone.Synth, {
-      oscillator: { type: 'sine' },
-      volume: -16,
-      envelope: {
-        attack: 0.006,
-        decay: 0.55,
-        sustain: 0.12,
-        release: 0.25,
-      },
-    }).connect(this.toneFilter);
+  private createSampler(): Tone.Sampler | null {
+    if (typeof Tone.Sampler !== 'function') return null;
+    try {
+      this.loading = true;
+      this.onLoadingChange?.(true);
+      return new Tone.Sampler({
+        urls: SALAMANDER_PIANO_URLS,
+        baseUrl: SALAMANDER_PIANO_BASE_URL,
+        release: 1.2,
+        onload: () => {
+          if (this.disposed) return;
+          this.sampleLoaded = true;
+          this.loading = false;
+          this.onLoadingChange?.(false);
+        },
+        onerror: () => {
+          if (this.disposed) return;
+          this.sampleLoaded = false;
+          this.loading = false;
+          this.onLoadingChange?.(false);
+        },
+      }).connect(this.masterGain);
+    } catch {
+      this.loading = false;
+      this.onLoadingChange?.(false);
+      return null;
+    }
+  }
+
+  isLoaded(): boolean {
+    return (
+      !this.disposed &&
+      this.sampler !== null &&
+      (this.sampleLoaded || Boolean(this.sampler.loaded))
+    );
+  }
+
+  isLoading(): boolean {
+    return this.loading && !this.isLoaded();
   }
 
   triggerNote(
@@ -81,37 +178,32 @@ export class PianoSynth implements InstrumentVoice {
 
     const startTime = time ?? Tone.now();
     const safeDuration = Math.max(0.05, durationSec);
-    const velocityCutoff = Math.min(6800, Math.max(1800, freq * 6));
 
-    if (typeof this.toneFilter.frequency?.setValueAtTime === 'function') {
-      this.toneFilter.frequency.setValueAtTime(velocityCutoff, startTime);
+    if (this.isLoaded() && this.sampler) {
+      this.sampler.triggerAttackRelease(freq, safeDuration, startTime);
+      return;
     }
 
-    this.primary.triggerAttackRelease(freq, safeDuration, startTime);
-    this.overtone.triggerAttackRelease(
-      Math.min(14000, freq * 2),
-      Math.min(safeDuration, 0.85),
-      startTime,
-    );
+    this.fallback.triggerAttackRelease(freq, safeDuration, startTime);
   }
 
   releaseAll(time?: number): void {
     if (this.disposed) return;
     const releaseTime = time ?? Tone.now();
-    if (typeof this.primary.releaseAll === 'function') {
-      this.primary.releaseAll(releaseTime);
+    if (this.sampler && typeof this.sampler.releaseAll === 'function') {
+      this.sampler.releaseAll(releaseTime);
     }
-    if (typeof this.overtone.releaseAll === 'function') {
-      this.overtone.releaseAll(releaseTime);
+    if (typeof this.fallback.releaseAll === 'function') {
+      this.fallback.releaseAll(releaseTime);
     }
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.primary.dispose();
-    this.overtone.dispose();
-    this.toneFilter.dispose();
+    this.sampler?.dispose();
+    this.fallback.dispose();
+    this.fallbackFilter.dispose();
     this.masterGain.dispose();
     this.reverb.dispose();
     this.limiter.dispose();
@@ -119,83 +211,84 @@ export class PianoSynth implements InstrumentVoice {
 }
 
 /**
- * Wooden Baroque recorder voice — crisp articulation, gentle odd-harmonic body,
- * subtle hollow breath attack (-26 dB), minimal vibrato, and no bansuri glide.
- *
- * Signal graph:
- *   body        (FMSynth, harmonicity 2, sine/triangle, attack 25ms) ──┐
- *   oddHarmonic (Synth triangle @ 3x freq, -21 dB)                   ──┼──> masterGain -> Reverb -> Limiter -> Destination
- *   breathNoise (white) -> bandpass -> env (-26 dB)                  ──┘
+ * Real Wooden Baroque Recorder (`Tone.Sampler` loading verified MusyngKite
+ * recorder samples covering C4–C6).
+ * Keeps a clean soft sine fallback ONLY until samples load or if offline.
  */
 export class RecorderSynth implements InstrumentVoice {
-  private readonly body: Tone.FMSynth;
-  private readonly oddHarmonic: Tone.Synth;
-  private readonly breathNoise: Tone.Noise;
-  private readonly breathFilter: Tone.Filter;
-  private readonly breathEnv: Tone.AmplitudeEnvelope;
-  private readonly breathVolume: Tone.Volume;
+  private readonly sampler: Tone.Sampler | null;
+  private readonly fallback: Tone.Synth;
   private readonly masterGain: Tone.Gain;
   private readonly reverb: Tone.Reverb;
   private readonly limiter: Tone.Limiter;
+  private readonly onLoadingChange?: (loading: boolean) => void;
+
+  private sampleLoaded = false;
+  private loading = false;
   private disposed = false;
 
-  constructor() {
+  constructor(options?: InstrumentVoiceOptions) {
+    this.onLoadingChange = options?.onLoadingChange;
+
     this.limiter = new Tone.Limiter(LIMITER_THRESHOLD_DB).toDestination();
     this.reverb = new Tone.Reverb({
       decay: 1.2,
       wet: 0.12,
     }).connect(this.limiter);
-    this.masterGain = new Tone.Gain(0.8).connect(this.reverb);
+    this.masterGain = new Tone.Gain(0.85).connect(this.reverb);
 
-    this.body = new Tone.FMSynth({
-      harmonicity: 2,
-      modulationIndex: 1.35,
+    this.sampler = this.createSampler();
+
+    this.fallback = new Tone.Synth({
       oscillator: { type: 'sine' },
-      modulation: { type: 'triangle' },
       envelope: {
-        attack: 0.025,
+        attack: 0.02,
         decay: 0.08,
-        sustain: 0.84,
-        release: 0.1,
-      },
-      modulationEnvelope: {
-        attack: 0.015,
-        decay: 0.12,
-        sustain: 0.22,
-        release: 0.08,
+        sustain: 0.8,
+        release: 0.12,
       },
     }).connect(this.masterGain);
+  }
 
-    this.oddHarmonic = new Tone.Synth({
-      oscillator: { type: 'triangle' },
-      volume: -21,
-      envelope: {
-        attack: 0.022,
-        decay: 0.07,
-        sustain: 0.55,
-        release: 0.09,
-      },
-    }).connect(this.masterGain);
+  private createSampler(): Tone.Sampler | null {
+    if (typeof Tone.Sampler !== 'function') return null;
+    try {
+      this.loading = true;
+      this.onLoadingChange?.(true);
+      return new Tone.Sampler({
+        urls: RECORDER_URLS,
+        baseUrl: RECORDER_BASE_URL,
+        release: 0.2,
+        onload: () => {
+          if (this.disposed) return;
+          this.sampleLoaded = true;
+          this.loading = false;
+          this.onLoadingChange?.(false);
+        },
+        onerror: () => {
+          if (this.disposed) return;
+          this.sampleLoaded = false;
+          this.loading = false;
+          this.onLoadingChange?.(false);
+        },
+      }).connect(this.masterGain);
+    } catch {
+      this.loading = false;
+      this.onLoadingChange?.(false);
+      return null;
+    }
+  }
 
-    this.breathNoise = new Tone.Noise('white');
-    this.breathFilter = new Tone.Filter({
-      type: 'bandpass',
-      frequency: 1800,
-      Q: 6.0,
-    });
-    this.breathEnv = new Tone.AmplitudeEnvelope({
-      attack: 0.008,
-      decay: 0.035,
-      sustain: 0.01,
-      release: 0.04,
-    });
-    this.breathVolume = new Tone.Volume(-26);
+  isLoaded(): boolean {
+    return (
+      !this.disposed &&
+      this.sampler !== null &&
+      (this.sampleLoaded || Boolean(this.sampler.loaded))
+    );
+  }
 
-    this.breathNoise.connect(this.breathFilter);
-    this.breathFilter.connect(this.breathEnv);
-    this.breathEnv.connect(this.breathVolume);
-    this.breathVolume.connect(this.masterGain);
-    this.breathNoise.start();
+  isLoading(): boolean {
+    return this.loading && !this.isLoaded();
   }
 
   triggerNote(
@@ -211,45 +304,28 @@ export class RecorderSynth implements InstrumentVoice {
     const startTime = time ?? Tone.now();
     const safeDuration = Math.max(0.04, durationSec);
 
-    this.body.triggerAttackRelease(freq, safeDuration, startTime);
-    this.oddHarmonic.triggerAttackRelease(
-      Math.min(14000, freq * 3),
-      safeDuration,
-      startTime,
-    );
-
-    const hollowCenterHz = Math.min(12000, Math.max(500, freq * 2.4));
-    if (typeof this.breathFilter.frequency?.setValueAtTime === 'function') {
-      this.breathFilter.frequency.setValueAtTime(hollowCenterHz, startTime);
+    if (this.isLoaded() && this.sampler) {
+      this.sampler.triggerAttackRelease(freq, safeDuration, startTime);
+      return;
     }
-    this.breathEnv.triggerAttackRelease(
-      Math.min(safeDuration, 0.06),
-      startTime,
-    );
+
+    this.fallback.triggerAttackRelease(freq, safeDuration, startTime);
   }
 
   releaseAll(time?: number): void {
     if (this.disposed) return;
     const releaseTime = time ?? Tone.now();
-    this.body.triggerRelease(releaseTime);
-    this.oddHarmonic.triggerRelease(releaseTime);
-    this.breathEnv.triggerRelease(releaseTime);
+    if (this.sampler && typeof this.sampler.releaseAll === 'function') {
+      this.sampler.releaseAll(releaseTime);
+    }
+    this.fallback.triggerRelease(releaseTime);
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    try {
-      this.breathNoise.stop();
-    } catch {
-      // Ignore if already stopped
-    }
-    this.body.dispose();
-    this.oddHarmonic.dispose();
-    this.breathNoise.dispose();
-    this.breathFilter.dispose();
-    this.breathEnv.dispose();
-    this.breathVolume.dispose();
+    this.sampler?.dispose();
+    this.fallback.dispose();
     this.masterGain.dispose();
     this.reverb.dispose();
     this.limiter.dispose();
@@ -260,65 +336,93 @@ const GUITAR_MIN_FREQ_HZ = 75;
 const GUITAR_MAX_FREQ_HZ = 2200;
 
 /**
- * Acoustic nylon/steel plucked guitar voice built on Karplus-Strong waveguide
- * (`Tone.PluckSynth`) with warm body resonance (220 Hz) and string presence (2400 Hz).
- * Falls back gracefully to a plucked `Tone.Synth` if `PluckSynth` is unavailable.
+ * Real Acoustic Nylon Guitar (`Tone.Sampler` loading verified MusyngKite
+ * acoustic_guitar_nylon samples covering E2–E5) with subtle acoustic body
+ * warmth and room reverb. Zero buzzing Karplus-Strong oscillator!
  */
 export class GuitarSynth implements InstrumentVoice {
-  private readonly pluck: Tone.PluckSynth | Tone.Synth;
-  private readonly bodyFilter: Tone.Filter;
-  private readonly presenceFilter: Tone.Filter;
+  private readonly sampler: Tone.Sampler | null;
+  private readonly fallback: Tone.Synth;
+  private readonly bodyWarmth: Tone.Filter;
   private readonly masterGain: Tone.Gain;
   private readonly reverb: Tone.Reverb;
   private readonly limiter: Tone.Limiter;
+  private readonly onLoadingChange?: (loading: boolean) => void;
+
+  private sampleLoaded = false;
+  private loading = false;
   private disposed = false;
 
-  constructor() {
+  constructor(options?: InstrumentVoiceOptions) {
+    this.onLoadingChange = options?.onLoadingChange;
+
     this.limiter = new Tone.Limiter(LIMITER_THRESHOLD_DB).toDestination();
     this.reverb = new Tone.Reverb({
       decay: 1.5,
-      wet: 0.16,
+      wet: 0.15,
     }).connect(this.limiter);
-    this.masterGain = new Tone.Gain(0.88).connect(this.reverb);
+    this.masterGain = new Tone.Gain(0.9).connect(this.reverb);
 
-    this.presenceFilter = new Tone.Filter({
+    this.bodyWarmth = new Tone.Filter({
       type: 'peaking',
-      frequency: 2400,
-      Q: 1.4,
-      gain: 3.0,
+      frequency: 210,
+      Q: 1.1,
+      gain: 2.5,
     }).connect(this.masterGain);
 
-    this.bodyFilter = new Tone.Filter({
-      type: 'peaking',
-      frequency: 220,
-      Q: 1.2,
-      gain: 4.5,
-    }).connect(this.presenceFilter);
+    this.sampler = this.createSampler();
 
-    this.pluck = this.createPluckNode().connect(this.bodyFilter);
-  }
-
-  private createPluckNode(): Tone.PluckSynth | Tone.Synth {
-    try {
-      if (typeof Tone.PluckSynth === 'function') {
-        return new Tone.PluckSynth({
-          attackNoise: 1.1,
-          dampening: 3600,
-          resonance: 0.94,
-        });
-      }
-    } catch {
-      // Fallback below for environments without Karplus-Strong support
-    }
-    return new Tone.Synth({
+    // Clean warm plucked triangle fallback ONLY while samples load or offline
+    this.fallback = new Tone.Synth({
       oscillator: { type: 'triangle' },
       envelope: {
-        attack: 0.004,
-        decay: 0.75,
+        attack: 0.005,
+        decay: 0.85,
         sustain: 0.04,
-        release: 0.3,
+        release: 0.35,
       },
-    });
+    }).connect(this.bodyWarmth);
+  }
+
+  private createSampler(): Tone.Sampler | null {
+    if (typeof Tone.Sampler !== 'function') return null;
+    try {
+      this.loading = true;
+      this.onLoadingChange?.(true);
+      return new Tone.Sampler({
+        urls: NYLON_GUITAR_URLS,
+        baseUrl: NYLON_GUITAR_BASE_URL,
+        release: 0.9,
+        onload: () => {
+          if (this.disposed) return;
+          this.sampleLoaded = true;
+          this.loading = false;
+          this.onLoadingChange?.(false);
+        },
+        onerror: () => {
+          if (this.disposed) return;
+          this.sampleLoaded = false;
+          this.loading = false;
+          this.onLoadingChange?.(false);
+        },
+      }).connect(this.bodyWarmth);
+    } catch {
+      this.loading = false;
+      this.onLoadingChange?.(false);
+      return null;
+    }
+  }
+
+  isLoaded(): boolean {
+    return (
+      !this.disposed &&
+      this.sampler !== null &&
+      (this.sampleLoaded || Boolean(this.sampler.loaded))
+    );
+  }
+
+  isLoading(): boolean {
+    return this.loading && !this.isLoaded();
   }
 
   triggerNote(
@@ -338,43 +442,48 @@ export class GuitarSynth implements InstrumentVoice {
       Math.max(GUITAR_MIN_FREQ_HZ, freq),
     );
 
-    if (typeof this.pluck.triggerAttackRelease === 'function') {
-      this.pluck.triggerAttackRelease(clampedFreq, safeDuration, startTime);
-    } else {
-      this.pluck.triggerAttack(clampedFreq, startTime);
+    if (this.isLoaded() && this.sampler) {
+      this.sampler.triggerAttackRelease(clampedFreq, safeDuration, startTime);
+      return;
     }
+
+    this.fallback.triggerAttackRelease(clampedFreq, safeDuration, startTime);
   }
 
   releaseAll(time?: number): void {
     if (this.disposed) return;
     const releaseTime = time ?? Tone.now();
-    if (typeof this.pluck.triggerRelease === 'function') {
-      this.pluck.triggerRelease(releaseTime);
+    if (this.sampler && typeof this.sampler.releaseAll === 'function') {
+      this.sampler.releaseAll(releaseTime);
     }
+    this.fallback.triggerRelease(releaseTime);
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.pluck.dispose();
-    this.bodyFilter.dispose();
-    this.presenceFilter.dispose();
+    this.sampler?.dispose();
+    this.fallback.dispose();
+    this.bodyWarmth.dispose();
     this.masterGain.dispose();
     this.reverb.dispose();
     this.limiter.dispose();
   }
 }
 
-export function createInstrumentVoice(kind: InstrumentKind): InstrumentVoice {
+export function createInstrumentVoice(
+  kind: InstrumentKind,
+  options?: InstrumentVoiceOptions,
+): InstrumentVoice {
   switch (kind) {
     case 'piano':
-      return new PianoSynth();
+      return new PianoSynth(options);
     case 'recorder':
-      return new RecorderSynth();
+      return new RecorderSynth(options);
     case 'guitar':
-      return new GuitarSynth();
+      return new GuitarSynth(options);
     case 'bansuri':
     default:
-      return new BansuriSynth();
+      return new BansuriSynth(options);
   }
 }

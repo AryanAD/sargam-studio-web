@@ -7,10 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Planned (`v0.4.0`)
+### Planned (`v0.5.0`)
 - Inline Note Editor (swara/beat/ornament editing & phrase splitting)
 - A-B phrase looping & 4-beat count-in
 - Play-Along time-stretched original audio sync & Sitar voice
+
+## [0.4.0] - 2027-01-01
+
+### Added
+- **Real MIT-Licensed Acoustic Tabla & Tanpura Samples (`oormicreations/naad`):** Bundled compact (< 261 KB total) 44.1 kHz MP3 recordings under `public/audio/` (`dha`, `dhin`, `ge`, `ke`, `na`, `ta`, `ti`, `tin`, `tun` + `tanpura_g.mp3`, MIT attribution in `public/audio/LICENSE-NAAD.txt`). Replaced synthesized `MembraneSynth` Tabla with `Tone.Players` acoustic strokes and clean wooden-click metronome, and replaced sawtooth Tanpura with dual overlapping `Tone.Player` crossfade looping calibrated to the FFT-measured `262.4 Hz` (C4 Sa) fundamental.
+- **Real Sampled Melodic Instruments (`Tone.Sampler`):** Upgraded **Piano** (Salamander Concert Grand), **Guitar** (MusyngKite Acoustic Nylon Guitar), **Baroque Recorder** (MusyngKite Wooden Recorder), and **Bansuri** (MusyngKite Concert Flute primary with warm offline synth fallback), complete with live `Loading studio samples…` indicators in the Header, Stage, and Accompaniment Bar.
+- **100% Pure Algorithmic Polyphonic DSP Song-to-Sargam Engine (Zero API Keys):** New 6-stage pure TypeScript MIR pipeline (`src/analysis/dspCore.ts`, `src/analysis/viterbiTracker.ts`, `src/analysis/audioTranscriber.ts`) featuring Stereo Mid-Side center lead isolation, STFT Harmonic-Percussive Source Separation (HPSS) to strip drums/tabla, 154-bin MELODIA-style harmonic summation salience, Viterbi DP melody tracking with octave-jump penalty, 5-Thaat tonic & scale detection (`Bilawal`, `Asavari`, `Kalyan`, `Bhairavi`, `Kafi`), and optional Clip Range (`startSec`–`endSec`) + Full Mix / Solo separation mode toggle.
+- **Desktop Tab Audio Capture & Direct Audio URL Analysis:** Capture playing YouTube or Spotify browser tab audio locally via W3C `getDisplayMedia` + `MediaRecorder` (`src/analysis/tabCapture.ts`) or analyze direct `.mp3`/`.wav`/`.m4a`/`.ogg`/`.flac` URLs (`src/analysis/directAudioFetch.ts`) with zero API keys.
+- **Expanded Automated Test Suite:** 88 Vitest + React Testing Library tests across musicology, real sampled audio/acoustics, polyphonic DSP/Viterbi/tab capture, storage/PDF export, and UI workflows.
+
+### Removed
+- Removed all Gemini API key prompts, storage helpers, and `geminiGenerator.ts` in favor of 100% local algorithmic DSP transcription.
 
 ## [0.3.0] - 2027-01-01
 

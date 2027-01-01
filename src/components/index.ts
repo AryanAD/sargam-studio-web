@@ -32,7 +32,13 @@ export { SwaraText, formatFluteProfileLabel } from './SwaraText';
 export type { SwaraTextProps } from './SwaraText';
 
 export { AddSongModal } from './AddSongModal';
-export type { AddSongModalProps, AddSongTab, TranscribeMeta } from './AddSongModal';
+export type {
+  AddSongModalProps,
+  AddSongTab,
+  TabCaptureMeta,
+  TranscribeMeta,
+  TranscribeUrlMeta,
+} from './AddSongModal';
 
 export { MicTunerModal } from './MicTunerModal';
 export type { MicTunerModalProps, MicTunerTab } from './MicTunerModal';
