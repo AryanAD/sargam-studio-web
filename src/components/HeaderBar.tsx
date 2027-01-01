@@ -5,6 +5,7 @@ import type {
   InstrumentKind,
   NotationMode,
 } from '../music/types';
+import { formatFluteProfileLabel } from './SwaraText';
 
 export interface SongPickerItem {
   id: string;
@@ -101,7 +102,7 @@ export function HeaderBar({
       </div>
 
       <div className="header-controls-grid">
-        <label className="control-field">
+        <label className="control-field control-field-song">
           <span className="control-label">Song</span>
           <select
             className="studio-select"
@@ -117,7 +118,7 @@ export function HeaderBar({
           </select>
         </label>
 
-        <label className="control-field">
+        <label className="control-field control-field-flute">
           <span className="control-label">Physical Flute Scale</span>
           <select
             className="studio-select"
@@ -127,13 +128,13 @@ export function HeaderBar({
           >
             {fluteProfiles.map((profile) => (
               <option key={profile.id} value={profile.id}>
-                {profile.name} ({profile.lengthInches})
+                {formatFluteProfileLabel(profile)}
               </option>
             ))}
           </select>
         </label>
 
-        <div className="control-field">
+        <div className="control-field control-field-instrument">
           <span className="control-label">Instrument</span>
           <div className="segmented-control" role="group" aria-label="Instrument switcher">
             {INSTRUMENTS.map((item) => {
@@ -153,7 +154,7 @@ export function HeaderBar({
           </div>
         </div>
 
-        <div className="control-field">
+        <div className="control-field control-field-notation">
           <span className="control-label">Notation</span>
           <div className="segmented-control" role="group" aria-label="Notation mode">
             {NOTATION_MODES.map((item) => {
@@ -173,7 +174,7 @@ export function HeaderBar({
           </div>
         </div>
 
-        <div className="control-field control-field-wide">
+        <div className="control-field control-field-mode">
           <span className="control-label">Bansuri Mode</span>
           <div className="segmented-control" role="group" aria-label="Bansuri fingering mode">
             <button

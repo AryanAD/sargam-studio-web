@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { NotationMode, ResolvedNote } from '../music/types';
+import { SwaraText } from './SwaraText';
 
 export interface NoteStripProps {
   notes: ResolvedNote[];
@@ -77,9 +78,11 @@ export function NoteStrip({
                   {ornament.trim()}
                 </span>
               )}
-              <span className={`note-chip-label${isDevanagari ? ' devanagari' : ''}`}>
-                {label}
-              </span>
+              <SwaraText
+                label={label}
+                isDevanagari={isDevanagari}
+                className="note-chip-label"
+              />
               <span className="note-chip-meta">
                 <span>{beatLabel}</span>
                 {hasHalfHole && (

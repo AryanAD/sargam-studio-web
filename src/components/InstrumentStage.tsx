@@ -11,6 +11,7 @@ import { BansuriDiagram } from './BansuriDiagram';
 import { GuitarDiagram } from './GuitarDiagram';
 import { PianoDiagram } from './PianoDiagram';
 import { RecorderDiagram } from './RecorderDiagram';
+import { SwaraText } from './SwaraText';
 
 export interface InstrumentStageProps {
   instrument: InstrumentKind;
@@ -80,9 +81,7 @@ export function InstrumentStage({
 
         {activeNote && (
           <div className="stage-active-pill" aria-live="polite">
-            <span className={isDevanagari ? 'devanagari' : undefined}>
-              {formatActiveLabel(activeNote, notation)}
-            </span>
+            <SwaraText label={formatActiveLabel(activeNote, notation)} isDevanagari={isDevanagari} />
             <span className="stage-active-sep" aria-hidden="true">
               ·
             </span>

@@ -127,9 +127,49 @@
 
 .header-controls-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: var(--space-3);
   align-items: end;
+}
+
+.control-field-song {
+  grid-column: span 6;
+}
+
+.control-field-flute {
+  grid-column: span 6;
+}
+
+.control-field-instrument {
+  grid-column: span 5;
+}
+
+.control-field-notation {
+  grid-column: span 3;
+}
+
+.control-field-mode {
+  grid-column: span 4;
+}
+
+/* Devanagari Taar upper-octave CSS overdot (replaces U+0307 tofu in Noto Sans Devanagari) */
+.swara-taar {
+  position: relative;
+  display: inline-block;
+  padding-top: 0.16em;
+}
+
+.swara-taar::after {
+  content: '';
+  position: absolute;
+  top: -0.02em;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 0.18em;
+  height: 0.18em;
+  border-radius: 50%;
+  background: currentColor;
+  pointer-events: none;
 }
 
 .control-field {
@@ -861,8 +901,25 @@
 }
 
 /* --------------------------------------------------------------------------
-   Mobile Zero-Overflow Adjustments (down to 390px)
+   Tablet & Mobile Zero-Overflow Adjustments (down to 390px)
    -------------------------------------------------------------------------- */
+@media (max-width: 960px) {
+  .header-controls-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .control-field-song,
+  .control-field-flute,
+  .control-field-notation {
+    grid-column: span 1;
+  }
+
+  .control-field-instrument,
+  .control-field-mode {
+    grid-column: 1 / -1;
+  }
+}
+
 @media (max-width: 640px) {
   .studio-shell {
     padding: var(--space-3) var(--space-3) var(--space-6);
@@ -888,6 +945,14 @@
     grid-template-columns: 1fr;
   }
 
+  .control-field-song,
+  .control-field-flute,
+  .control-field-instrument,
+  .control-field-notation,
+  .control-field-mode {
+    grid-column: auto;
+  }
+
   .note-readout-primary {
     font-size: 2rem;
   }
@@ -895,6 +960,10 @@
   .control-deck-main {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .tempo-control {
+    flex: 0 0 auto;
   }
 
   .play-toggle-btn,

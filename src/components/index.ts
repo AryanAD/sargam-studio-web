@@ -27,3 +27,6 @@ export type { ControlDeckProps } from './ControlDeck';
 
 export { PrintChart } from './PrintChart';
 export type { PrintChartProps } from './PrintChart';
+
+export { SwaraText, formatFluteProfileLabel } from './SwaraText';
+export type { SwaraTextProps } from './SwaraText';

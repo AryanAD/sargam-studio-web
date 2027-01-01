@@ -1,4 +1,5 @@
 import type { HoleState, RecorderFingering } from '../music/types';
+import { SwaraText } from './SwaraText';
 
 export interface RecorderDiagramProps {
   swaraLabel: string;
@@ -76,9 +77,11 @@ export function RecorderDiagram({
   return (
     <div className="visualizer-card recorder-visualizer" data-testid="recorder-diagram">
       <div className="note-readout">
-        <span className={`note-readout-primary${isDevanagari ? ' devanagari' : ''}`}>
-          {swaraLabel}
-        </span>
+        <SwaraText
+          label={swaraLabel}
+          isDevanagari={isDevanagari}
+          className="note-readout-primary"
+        />
         <div className="note-readout-details">
           <span className="note-readout-pitch">
             {westernNote}

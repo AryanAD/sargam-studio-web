@@ -51,7 +51,7 @@ const mockState = vi.hoisted(() => {
     }),
   };
 
-  const startFn = vi.fn(async () => undefined);
+  const startFn = vi.fn(async (): Promise<void> => {});
   const nowFn = vi.fn(() => 1.0);
 
   return {
@@ -329,6 +329,53 @@ describe('createBansuriPlayer', () => {
     expect(mockState.triggerAttackReleaseCalls[0]?.freq).toBe(523.25);
     expect(mockState.triggerAttackReleaseCalls[0]?.duration).toBe(0.75);
     expect(mockState.triggerAttackReleaseCalls[1]?.freq).toBe(1046.5);
+
+    player.dispose();
+  });
+
+  it('stop() during pending Tone.start() prevents stale section and single-note playback', async () => {
+    let resolveSectionStart!: () => void;
+    mockState.startFn.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSectionStart = resolve;
+        }),
+    );
+
+    const player = createBansuriPlayer();
+    const notes = [makeResolvedNote('n1', 'S', 392.0, 0, 1)];
+    const onStateChange = vi.fn();
+    const onNoteStart = vi.fn();
+
+    const sectionPromise = player.playSection(notes, 96, {
+      onStateChange,
+      onNoteStart,
+    });
+    // Stop while Tone.start() is still pending
+    player.stop();
+    resolveSectionStart();
+    await sectionPromise;
+
+    expect(mockState.transport.start).not.toHaveBeenCalled();
+    expect(mockState.getScheduledEvents()).toHaveLength(0);
+    expect(onStateChange).not.toHaveBeenCalledWith('playing');
+    expect(onNoteStart).not.toHaveBeenCalled();
+
+    // Verify same guard for playSingleNote()
+    let resolveSingleStart!: () => void;
+    mockState.startFn.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSingleStart = resolve;
+        }),
+    );
+
+    const singlePromise = player.playSingleNote(440.0, 0.5);
+    player.stop();
+    resolveSingleStart();
+    await singlePromise;
+
+    expect(mockState.triggerAttackReleaseCalls).toHaveLength(0);
 
     player.dispose();
   });

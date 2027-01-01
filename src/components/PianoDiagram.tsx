@@ -1,3 +1,5 @@
+import { SwaraText } from './SwaraText';
+
 export interface PianoDiagramProps {
   playbackMidi: number;
   playbackFreq: number;
@@ -103,9 +105,11 @@ export function PianoDiagram({
   return (
     <div className="visualizer-card piano-visualizer" data-testid="piano-diagram">
       <div className="note-readout">
-        <span className={`note-readout-primary${isDevanagari ? ' devanagari' : ''}`}>
-          {swaraLabel}
-        </span>
+        <SwaraText
+          label={swaraLabel}
+          isDevanagari={isDevanagari}
+          className="note-readout-primary"
+        />
         <div className="note-readout-details">
           <span className="note-readout-pitch">
             {westernNote}

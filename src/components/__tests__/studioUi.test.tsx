@@ -13,6 +13,7 @@ import { BansuriDiagram } from '../BansuriDiagram';
 import { InstrumentStage } from '../InstrumentStage';
 import { NoteStrip } from '../NoteStrip';
 import { SectionBar } from '../SectionBar';
+import { SwaraText, formatFluteProfileLabel } from '../SwaraText';
 
 afterEach(() => {
   cleanup();
@@ -231,5 +232,29 @@ describe('InstrumentStage', () => {
     rerender(<InstrumentStage {...baseProps} instrument="guitar" />);
     expect(screen.getByTestId('guitar-diagram')).toBeInTheDocument();
     expect(screen.getByTestId('guitar-tab-readout')).toHaveTextContent('String 3 (G) · Fret 2');
+  });
+});
+
+describe('SwaraText & formatFluteProfileLabel', () => {
+  it('strips U+0307 Taar combining dot to prevent Devanagari tofu and marks data-taar', () => {
+    render(<SwaraText label={'सा\u0307'} isDevanagari testId="taar-sa" />);
+    const el = screen.getByTestId('taar-sa');
+    expect(el).toHaveAttribute('data-taar', 'true');
+    expect(el).toHaveClass('swara-taar', 'devanagari');
+    expect(el.textContent).toBe('सा');
+    expect(el.textContent).not.toContain('\u0307');
+  });
+
+  it('does not duplicate lengthInches when profile name already includes it', () => {
+    expect(
+      formatFluteProfileLabel({
+        id: 'bansuri_g_base',
+        name: 'G Base Bansuri (~25–26 in)',
+        saMidi: 67,
+        lengthInches: '~25–26 in',
+      }),
+    ).toBe('G Base Bansuri (~25–26 in)');
+
+    expect(formatFluteProfileLabel(SAMPLE_FLUTE)).toBe('G Base (~25–26 in)');
   });
 });

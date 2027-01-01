@@ -1,4 +1,5 @@
 import type { GuitarPosition } from '../music/types';
+import { SwaraText } from './SwaraText';
 
 export interface GuitarDiagramProps {
   swaraLabel: string;
@@ -42,9 +43,11 @@ export function GuitarDiagram({
   return (
     <div className="visualizer-card guitar-visualizer" data-testid="guitar-diagram">
       <div className="note-readout">
-        <span className={`note-readout-primary${isDevanagari ? ' devanagari' : ''}`}>
-          {swaraLabel}
-        </span>
+        <SwaraText
+          label={swaraLabel}
+          isDevanagari={isDevanagari}
+          className="note-readout-primary"
+        />
         <div className="note-readout-details">
           <span className="note-readout-pitch">
             {westernNote}

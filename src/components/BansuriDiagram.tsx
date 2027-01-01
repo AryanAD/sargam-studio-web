@@ -5,6 +5,7 @@ import type {
   FluteProfile,
   HoleState,
 } from '../music/types';
+import { SwaraText, formatFluteProfileLabel } from './SwaraText';
 
 export interface BansuriDiagramProps {
   swaraLabel: string;
@@ -82,12 +83,12 @@ export function BansuriDiagram({
   return (
     <div className="visualizer-card bansuri-visualizer" data-testid="bansuri-diagram">
       <div className="note-readout">
-        <span
-          className={`note-readout-primary${isDevanagari ? ' devanagari' : ''}`}
-          data-testid="bansuri-swara"
-        >
-          {swaraLabel}
-        </span>
+        <SwaraText
+          label={swaraLabel}
+          isDevanagari={isDevanagari}
+          className="note-readout-primary"
+          testId="bansuri-swara"
+        />
         <div className="note-readout-details">
           <span className="note-readout-pitch">
             {westernNote}
@@ -254,7 +255,7 @@ export function BansuriDiagram({
         </p>
         {(fluteProfile || modeLabel) && (
           <p className="diagram-meta">
-            {fluteProfile ? `${fluteProfile.name} (${fluteProfile.lengthInches})` : ''}
+            {fluteProfile ? formatFluteProfileLabel(fluteProfile) : ''}
             {fluteProfile && modeLabel ? ' · ' : ''}
             {modeLabel ?? ''}
           </p>

@@ -6,6 +6,7 @@ import type {
   SongDocumentV2,
   SongSection,
 } from '../music/types';
+import { SwaraText, formatFluteProfileLabel } from './SwaraText';
 
 export interface PrintChartProps {
   song: SongDocumentV2;
@@ -62,9 +63,7 @@ export function PrintChart({
           </div>
           <div>
             <dt>Flute</dt>
-            <dd>
-              {fluteProfile.name} ({fluteProfile.lengthInches})
-            </dd>
+            <dd>{formatFluteProfileLabel(fluteProfile)}</dd>
           </div>
           <div>
             <dt>Mode</dt>
@@ -83,9 +82,11 @@ export function PrintChart({
             <div className="print-notes-grid">
               {notes.map((note) => (
                 <div key={note.event.id} className="print-note-cell">
-                  <span className={`print-note-swara${isDevanagari ? ' devanagari' : ''}`}>
-                    {formatPrintLabel(note, notation)}
-                  </span>
+                  <SwaraText
+                    label={formatPrintLabel(note, notation)}
+                    isDevanagari={isDevanagari}
+                    className="print-note-swara"
+                  />
                   <span className="print-note-beats">{note.event.beats}b</span>
                 </div>
               ))}

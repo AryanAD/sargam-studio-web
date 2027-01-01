@@ -94,8 +94,9 @@ export function createBansuriPlayer(): BansuriPlayerAPI {
     if (!Number.isFinite(durationSec) || durationSec <= 0) return;
 
     stopInternal(true);
+    const generation = playbackGeneration;
     await ensureStarted();
-    if (disposed) return;
+    if (disposed || generation !== playbackGeneration) return;
 
     getSynth().triggerNote(freq, durationSec, undefined, glideFromFreq);
   };
@@ -108,6 +109,7 @@ export function createBansuriPlayer(): BansuriPlayerAPI {
     if (disposed) return;
 
     stopInternal(true);
+    const generation = playbackGeneration;
 
     if (notes.length === 0) {
       callbacks?.onStateChange?.('idle');
@@ -116,9 +118,8 @@ export function createBansuriPlayer(): BansuriPlayerAPI {
     }
 
     await ensureStarted();
-    if (disposed) return;
+    if (disposed || generation !== playbackGeneration) return;
 
-    const generation = playbackGeneration;
     const transport = Tone.getTransport();
     const draw = Tone.getDraw();
     const safeBpm = clampBpm(bpm);

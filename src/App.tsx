@@ -320,7 +320,7 @@ export function App() {
 
   return (
     <>
-      <div className="studio-shell">
+      <div className="studio-shell no-print">
         <HeaderBar
           songs={songPickerItems}
           selectedSongId={song.id}
