@@ -2384,3 +2384,228 @@
     margin-left: 0;
   }
 }
+
+/* --------------------------------------------------------------------------
+   Library Category Filter Bar & Paste Sargam Notes Modal
+   -------------------------------------------------------------------------- */
+.category-filter-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  padding-top: var(--space-1);
+}
+
+.category-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.32rem 0.72rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--on-surface-muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.category-pill:hover {
+  color: var(--on-surface);
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+
+.category-pill.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.category-pill-count {
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+
+.modal-dialog-wide {
+  max-width: 680px;
+}
+
+.modal-field-row-four {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+@media (max-width: 640px) {
+  .modal-field-row-four {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.studio-textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 0.65rem 0.8rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--on-surface);
+  font-family: var(--font-mono);
+  font-size: 0.88rem;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.studio-textarea:focus {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.paste-format-hint {
+  font-size: 0.73rem;
+  color: var(--on-surface-muted);
+}
+
+.paste-format-hint code {
+  padding: 0.05rem 0.28rem;
+  border-radius: 4px;
+  background: var(--bg-subtle);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+}
+
+.quick-swara-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.quick-swara-chip {
+  padding: 0.24rem 0.52rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-subtle);
+  color: var(--on-surface);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.quick-swara-chip:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.paste-checkbox-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--on-surface-muted);
+  cursor: pointer;
+}
+
+.paste-checkbox-row input {
+  margin-top: 0.18rem;
+  accent-color: var(--accent);
+}
+
+.paste-checkbox-row code {
+  padding: 0.04rem 0.25rem;
+  border-radius: 4px;
+  background: var(--bg-subtle);
+  font-family: var(--font-mono);
+}
+
+.paste-preview-card {
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.paste-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: 0.82rem;
+  color: var(--on-surface);
+}
+
+.paste-preview-stats {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.paste-preview-empty {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--on-surface-muted);
+}
+
+.paste-preview-sections {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 170px;
+  overflow-y: auto;
+}
+
+.paste-preview-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.paste-preview-sec-label {
+  font-size: 0.73rem;
+  font-weight: 700;
+  color: var(--on-surface-muted);
+}
+
+.paste-preview-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.28rem;
+}
+
+.paste-preview-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.2rem;
+  padding: 0.16rem 0.45rem;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--on-surface);
+}
+
+.paste-preview-beats {
+  font-size: 0.66rem;
+  color: var(--on-surface-muted);
+}
+
+.paste-preview-more {
+  font-size: 0.74rem;
+  color: var(--on-surface-muted);
+  align-self: center;
+  padding-left: 0.2rem;
+}
+
+.paste-preview-warn {
+  margin: 0;
+  font-size: 0.74rem;
+  color: var(--danger);
+}

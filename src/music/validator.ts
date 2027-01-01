@@ -3,10 +3,19 @@ import type {
   BansuriFingeringMode,
   DifficultyLevel,
   NoteEvent,
+  SongCategory,
   SongDocumentV2,
   SongSection,
   TaalId,
 } from './types';
+
+const VALID_CATEGORIES = new Set<SongCategory>([
+  'alankar',
+  'raag',
+  'hindi',
+  'nepali',
+  'my_notes',
+]);
 
 const VALID_SOURCE_TYPES = new Set<SongDocumentV2['sourceType']>([
   'demo',
@@ -239,6 +248,20 @@ export function validateSongDocument(doc: unknown): SongDocumentV2 {
 
   if (doc.ragaHint !== undefined && typeof doc.ragaHint !== 'string') {
     throw new Error('Invalid SongDocumentV2: ragaHint must be a string');
+  }
+
+  if (
+    doc.category !== undefined &&
+    (typeof doc.category !== 'string' ||
+      !VALID_CATEGORIES.has(doc.category as SongCategory))
+  ) {
+    throw new Error(
+      `Invalid SongDocumentV2: category "${String(doc.category)}" is invalid`,
+    );
+  }
+
+  if (doc.rawNotes !== undefined && typeof doc.rawNotes !== 'string') {
+    throw new Error('Invalid SongDocumentV2: rawNotes must be a string');
   }
 
   if (!Array.isArray(doc.sections) || doc.sections.length === 0) {

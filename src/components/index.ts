@@ -14,7 +14,7 @@ export { InstrumentStage } from './InstrumentStage';
 export type { InstrumentStageProps } from './InstrumentStage';
 
 export { HeaderBar } from './HeaderBar';
-export type { HeaderBarProps, SongPickerItem } from './HeaderBar';
+export type { HeaderBarProps, LibraryFilterCategory, SongPickerItem } from './HeaderBar';
 
 export { SectionBar } from './SectionBar';
 export type { SectionBarProps } from './SectionBar';
@@ -31,23 +31,11 @@ export type { PrintChartProps } from './PrintChart';
 export { SwaraText, formatFluteProfileLabel } from './SwaraText';
 export type { SwaraTextProps } from './SwaraText';
 
-export { AddSongModal } from './AddSongModal';
-export type {
-  AddSongModalProps,
-  AddSongTab,
-  SongSectionRange,
-  TranscribeMeta,
-  TranscribeUrlMeta,
-} from './AddSongModal';
-
-export { YouTubeSectionPicker, formatMmSs } from './YouTubeSectionPicker';
-export type { YouTubeSectionPickerProps } from './YouTubeSectionPicker';
+export { PasteSargamModal } from './PasteSargamModal';
+export type { PasteSargamModalProps } from './PasteSargamModal';
 
 export { MicTunerModal } from './MicTunerModal';
 export type { MicTunerModalProps, MicTunerTab } from './MicTunerModal';
 
 export { AccompanimentBar } from './AccompanimentBar';
 export type { AccompanimentBarProps } from './AccompanimentBar';
-
-export { SourceEmbedBar } from './SourceEmbedBar';
-export type { SourceEmbedBarProps } from './SourceEmbedBar';

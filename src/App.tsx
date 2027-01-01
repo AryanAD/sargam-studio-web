@@ -1,19 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './styles/studio.css';
 import {
-  DEMO_SONGS,
   FLUTE_PROFILES,
   getActiveFluteTonicMidi,
   getGuitarPosition,
   getRecorderFingering,
   midiToFreq,
   midiToWestern,
+  PRACTICE_LIBRARY,
   resolveSectionNotes,
   type BansuriFingeringMode,
-  type DifficultyLevel,
   type FluteProfile,
   type InstrumentKind,
   type NotationMode,
+  type SongCategory,
   type SongDocumentV2,
   type TaalId,
   type TanpuraTuning,
@@ -29,12 +29,6 @@ import {
   type PlaybackState,
 } from './audio';
 import {
-  checkAiBackendHealth,
-  fetchDirectAudioAsFile,
-  requestSargamFromAudio,
-  requestSargamFromSongOrLink,
-} from './analysis';
-import {
   deleteSong,
   exportSargamPdf,
   getSavedCustomFlutes,
@@ -45,22 +39,20 @@ import {
 } from './storage';
 import {
   AccompanimentBar,
-  AddSongModal,
   ControlDeck,
   HeaderBar,
   InstrumentStage,
   MicTunerModal,
   NoteStrip,
+  PasteSargamModal,
   PrintChart,
   SectionBar,
-  SourceEmbedBar,
+  type LibraryFilterCategory,
   type SongPickerItem,
-  type TranscribeMeta,
-  type TranscribeUrlMeta,
 } from './components';
 
 const THEME_STORAGE_KEY = 'sargam-studio-theme';
-const DEMO_SONG_IDS = new Set(DEMO_SONGS.map((item) => item.id));
+const BUILTIN_SONG_IDS = new Set(PRACTICE_LIBRARY.map((item) => item.id));
 const BUILTIN_FLUTE_IDS = new Set(FLUTE_PROFILES.map((item) => item.id));
 const MIC_CALIBRATION_TARGET_READINGS = 8;
 
@@ -88,20 +80,35 @@ function getDefaultFluteId(): string {
   return gBase?.id ?? FLUTE_PROFILES[0].id;
 }
 
+function getDefaultSong(): SongDocumentV2 {
+  return (
+    PRACTICE_LIBRARY.find((item) => item.id === 'raga-bhupali') ??
+    PRACTICE_LIBRARY[0]
+  );
+}
+
+function resolveSongCategory(song: SongDocumentV2): SongCategory {
+  if (song.category) return song.category;
+  return BUILTIN_SONG_IDS.has(song.id) ? 'raag' : 'my_notes';
+}
+
 export function App() {
-  const initialSong = DEMO_SONGS[0];
+  const initialSong = getDefaultSong();
 
   const [savedSongs, setSavedSongs] = useState<SongDocumentV2[]>([]);
   const [customFlutes, setCustomFlutes] = useState<FluteProfile[]>(() =>
     getSavedCustomFlutes(),
   );
 
+  const [selectedCategory, setSelectedCategory] =
+    useState<LibraryFilterCategory>('all');
   const [selectedSongId, setSelectedSongId] = useState<string>(initialSong.id);
   const [selectedSectionId, setSelectedSectionId] = useState<string>(
     initialSong.sections[0].id,
   );
   const [instrument, setInstrument] = useState<InstrumentKind>('bansuri');
-  const [selectedFluteId, setSelectedFluteId] = useState<string>(getDefaultFluteId);
+  const [selectedFluteId, setSelectedFluteId] =
+    useState<string>(getDefaultFluteId);
   const [fingeringMode, setFingeringMode] = useState<BansuriFingeringMode>(
     initialSong.defaultFingeringMode ?? 'hindustani_3_closed',
   );
@@ -119,13 +126,11 @@ export function App() {
   const [taal, setTaal] = useState<TaalId>('off');
   const [taalVolumeDb, setTaalVolumeDb] = useState<number>(-10);
 
-  // Add Song Modal state
-  const [isAddSongOpen, setIsAddSongOpen] = useState<boolean>(false);
-  const [isAddingSong, setIsAddingSong] = useState<boolean>(false);
-  const [aiBackendReady, setAiBackendReady] = useState<boolean>(true);
-  const [addSongProgress, setAddSongProgress] = useState<number>(0);
-  const [addSongStage, setAddSongStage] = useState<string>('');
-  const [addSongError, setAddSongError] = useState<string | null>(null);
+  // Paste Sargam Modal state
+  const [isPasteModalOpen, setIsPasteModalOpen] = useState<boolean>(false);
+  const [editingSong, setEditingSong] = useState<SongDocumentV2 | null>(null);
+  const [isSavingSong, setIsSavingSong] = useState<boolean>(false);
+  const [pasteError, setPasteError] = useState<string | null>(null);
   const [isLoadingSamples, setIsLoadingSamples] = useState<boolean>(false);
 
   // Mic Tuner & Flute Detector Modal state
@@ -134,9 +139,8 @@ export function App() {
   const [micReading, setMicReading] = useState<MicPitchReading | null>(null);
   const [micError, setMicError] = useState<string | null>(null);
   const [detectionProgress, setDetectionProgress] = useState<number>(0);
-  const [detectedFlute, setDetectedFlute] = useState<FluteDetectionResult | null>(
-    null,
-  );
+  const [detectedFlute, setDetectedFlute] =
+    useState<FluteDetectionResult | null>(null);
 
   // PDF Export state
   const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
@@ -176,7 +180,7 @@ export function App() {
     return playerRef.current;
   }, []);
 
-  // Load saved songs from IndexedDB / localStorage on mount & check AI backend health
+  // Load saved custom notes from IndexedDB / localStorage on mount
   useEffect(() => {
     let active = true;
     void listSavedSongs()
@@ -186,18 +190,7 @@ export function App() {
         }
       })
       .catch(() => {
-        // Ignore storage read failures; built-in demo songs remain available
-      });
-    void checkAiBackendHealth()
-      .then((health) => {
-        if (active) {
-          setAiBackendReady(health.aiReady);
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setAiBackendReady(false);
-        }
+        // Built-in library remains available
       });
     return () => {
       active = false;
@@ -228,10 +221,15 @@ export function App() {
     }
   }, [theme]);
 
-  const allSongs = useMemo<SongDocumentV2[]>(() => {
-    const userSongs = savedSongs.filter((item) => !DEMO_SONG_IDS.has(item.id));
-    return [...DEMO_SONGS, ...userSongs];
-  }, [savedSongs]);
+  const userSavedSongs = useMemo<SongDocumentV2[]>(
+    () => savedSongs.filter((item) => !BUILTIN_SONG_IDS.has(item.id)),
+    [savedSongs],
+  );
+
+  const allSongs = useMemo<SongDocumentV2[]>(
+    () => [...userSavedSongs, ...PRACTICE_LIBRARY],
+    [userSavedSongs],
+  );
 
   const allFluteProfiles = useMemo<FluteProfile[]>(() => {
     const extras = customFlutes.filter((item) => !BUILTIN_FLUTE_IDS.has(item.id));
@@ -246,7 +244,7 @@ export function App() {
     [allSongs, selectedSongId],
   );
 
-  const canDeleteSong = !DEMO_SONG_IDS.has(song.id);
+  const isUserSavedActive = !BUILTIN_SONG_IDS.has(song.id);
 
   const fluteProfile = useMemo(
     () =>
@@ -255,19 +253,44 @@ export function App() {
     [allFluteProfiles, selectedFluteId],
   );
 
+  const categoryCounts = useMemo<Record<LibraryFilterCategory, number>>(() => {
+    const counts: Record<LibraryFilterCategory, number> = {
+      all: allSongs.length,
+      my_notes: userSavedSongs.length,
+      alankar: 0,
+      raag: 0,
+      hindi: 0,
+      nepali: 0,
+    };
+    for (const item of allSongs) {
+      const cat = resolveSongCategory(item);
+      if (cat !== 'my_notes') {
+        counts[cat] += 1;
+      }
+    }
+    return counts;
+  }, [allSongs, userSavedSongs.length]);
+
+  const filteredSongs = useMemo<SongDocumentV2[]>(() => {
+    if (selectedCategory === 'all') return allSongs;
+    if (selectedCategory === 'my_notes') return userSavedSongs;
+    return allSongs.filter((item) => resolveSongCategory(item) === selectedCategory);
+  }, [allSongs, selectedCategory, userSavedSongs]);
+
   const songPickerItems: SongPickerItem[] = useMemo(
     () =>
-      allSongs.map(({ id, title, artist, detectedKey }) => ({
-        id,
-        title,
-        artist,
-        detectedKey,
+      filteredSongs.map((item) => ({
+        id: item.id,
+        title: item.title,
+        artist: item.artist,
+        detectedKey: item.detectedKey,
+        category: resolveSongCategory(item),
+        isUserSaved: !BUILTIN_SONG_IDS.has(item.id),
       })),
-    [allSongs],
+    [filteredSongs],
   );
 
-  // Critical key behavior: autoTranspose only applies to Bansuri; Piano, Recorder,
-  // and Guitar always play in the song's actual key.
+  // autoTranspose only applies to Bansuri; Piano, Recorder, and Guitar play in the song's key.
   const effectiveAutoTranspose = instrument === 'bansuri' ? autoTranspose : false;
 
   const resolvedSections = useMemo(
@@ -383,6 +406,22 @@ export function App() {
     [stopPlayback],
   );
 
+  const handleSelectCategory = useCallback(
+    (nextCat: LibraryFilterCategory) => {
+      setSelectedCategory(nextCat);
+      const nextList =
+        nextCat === 'all'
+          ? allSongs
+          : nextCat === 'my_notes'
+            ? userSavedSongs
+            : allSongs.filter((item) => resolveSongCategory(item) === nextCat);
+      if (nextList.length > 0 && !nextList.some((item) => item.id === selectedSongId)) {
+        selectSongDocument(nextList[0]);
+      }
+    },
+    [allSongs, selectSongDocument, selectedSongId, userSavedSongs],
+  );
+
   const handleSelectSong = useCallback(
     (songId: string) => {
       const nextSong =
@@ -393,17 +432,17 @@ export function App() {
   );
 
   const handleDeleteSong = useCallback(async () => {
-    if (!canDeleteSong) return;
+    if (!isUserSavedActive) return;
     const targetId = song.id;
     stopPlayback();
     try {
       await deleteSong(targetId);
     } catch {
-      // Even if storage deletion fails, remove from active view safely
+      // Remove from active view even if storage deletion fails
     }
     setSavedSongs((prev) => prev.filter((item) => item.id !== targetId));
-    selectSongDocument(DEMO_SONGS[0]);
-  }, [canDeleteSong, selectSongDocument, song.id, stopPlayback]);
+    selectSongDocument(getDefaultSong());
+  }, [isUserSavedActive, selectSongDocument, song.id, stopPlayback]);
 
   const handleSelectSection = useCallback(
     (sectionId: string) => {
@@ -512,161 +551,78 @@ export function App() {
     });
   }, [activeNotes, bpm, getPlayer, instrument, playbackState, stopPlayback]);
 
-  // Add Song helpers
+  // Paste Sargam Modal helpers
   const persistAndSelectSong = useCallback(
     async (newSong: SongDocumentV2) => {
-      await saveSong(newSong);
-      setSavedSongs((prev) => [
-        newSong,
-        ...prev.filter((item) => item.id !== newSong.id),
-      ]);
-      selectSongDocument(newSong);
-      setIsAddSongOpen(false);
-      setAddSongProgress(0);
-      setAddSongStage('');
-      setAddSongError(null);
+      setIsSavingSong(true);
+      setPasteError(null);
+      try {
+        await saveSong(newSong);
+        setSavedSongs((prev) => [
+          newSong,
+          ...prev.filter((item) => item.id !== newSong.id),
+        ]);
+        const targetCategory = newSong.category ?? 'my_notes';
+        if (
+          selectedCategory !== 'all' &&
+          selectedCategory !== 'my_notes' &&
+          selectedCategory !== targetCategory
+        ) {
+          setSelectedCategory(targetCategory);
+        }
+        selectSongDocument(newSong);
+        setIsPasteModalOpen(false);
+        setEditingSong(null);
+      } catch (err) {
+        setPasteError(
+          err instanceof Error ? err.message : 'Failed to save your Sargam notes.',
+        );
+      } finally {
+        setIsSavingSong(false);
+      }
     },
-    [selectSongDocument],
+    [selectSongDocument, selectedCategory],
   );
 
-  const handleOpenAddSong = useCallback(() => {
-    setAddSongError(null);
-    setAddSongProgress(0);
-    setAddSongStage('');
-    setIsAddSongOpen(true);
+  const handleOpenPasteSargam = useCallback(() => {
+    setPasteError(null);
+    setEditingSong(null);
+    setIsPasteModalOpen(true);
   }, []);
 
-  const handleCloseAddSong = useCallback(() => {
-    if (isAddingSong) return;
-    setIsAddSongOpen(false);
-    setAddSongError(null);
-  }, [isAddingSong]);
+  const handleOpenEditSong = useCallback(() => {
+    if (!isUserSavedActive) return;
+    setPasteError(null);
+    setEditingSong(song);
+    setIsPasteModalOpen(true);
+  }, [isUserSavedActive, song]);
 
-  const handleGenerateFromSongOrLink = useCallback(
-    async (
-      input: string,
-      difficulty: DifficultyLevel,
-      range?: { startSec: number; endSec: number },
-    ) => {
-      setIsAddingSong(true);
-      setAddSongError(null);
-      setAddSongProgress(25);
-      setAddSongStage(
-        range
-          ? 'Listening to selected clip & generating Sargam…'
-          : 'Generating Sargam sheet…',
-      );
-      try {
-        const generated = await requestSargamFromSongOrLink({
-          input,
-          difficulty,
-          fluteName: fluteProfile.name,
-          ...(range ? { startSec: range.startSec, endSec: range.endSec } : {}),
-        });
-        setAddSongProgress(95);
-        setAddSongStage('Saving song…');
-        await persistAndSelectSong(generated);
-      } catch (err) {
-        const message =
-          err instanceof Error
-            ? err.message
-            : 'Could not generate a Sargam sheet for that song.';
-        setAddSongError(message);
-      } finally {
-        setIsAddingSong(false);
-      }
-    },
-    [fluteProfile.name, persistAndSelectSong],
-  );
-
-  const handleTranscribeFile = useCallback(
-    async (file: File, meta: TranscribeMeta) => {
-      setIsAddingSong(true);
-      setAddSongError(null);
-      setAddSongProgress(5);
-      setAddSongStage('Preparing audio…');
-      try {
-        const transcribed = await requestSargamFromAudio(file, {
-          difficulty: meta.difficulty,
-          title: meta.title,
-          artist: meta.artist,
-          startSec: meta.startSec,
-          endSec: meta.endSec,
-          fluteName: fluteProfile.name,
-          onProgress: (progress, stage) => {
-            const pct =
-              progress <= 1 ? Math.round(progress * 100) : Math.round(progress);
-            setAddSongProgress(Math.max(0, Math.min(100, pct)));
-            setAddSongStage(stage);
-          },
-        });
-        await persistAndSelectSong(transcribed);
-      } catch (err) {
-        const message =
-          err instanceof Error ? err.message : 'Failed to transcribe audio file.';
-        setAddSongError(message);
-      } finally {
-        setIsAddingSong(false);
-      }
-    },
-    [fluteProfile.name, persistAndSelectSong],
-  );
-
-  const handleTranscribeUrl = useCallback(
-    async (url: string, meta: TranscribeUrlMeta) => {
-      setIsAddingSong(true);
-      setAddSongError(null);
-      setAddSongProgress(10);
-      setAddSongStage('Fetching remote audio…');
-      try {
-        const remoteFile = await fetchDirectAudioAsFile(url);
-        setAddSongProgress(25);
-        setAddSongStage('Analyzing audio…');
-        const transcribed = await requestSargamFromAudio(remoteFile, {
-          difficulty: meta.difficulty,
-          title: meta.title,
-          fluteName: fluteProfile.name,
-          sourceUrl: url,
-          sourcePlatform: 'audio_url',
-          onProgress: (progress, stage) => {
-            const normalized = progress <= 1 ? progress : progress / 100;
-            const pct = Math.round(25 + Math.max(0, Math.min(1, normalized)) * 75);
-            setAddSongProgress(Math.max(25, Math.min(100, pct)));
-            setAddSongStage(stage);
-          },
-        });
-        await persistAndSelectSong(transcribed);
-      } catch (err) {
-        const message =
-          err instanceof Error
-            ? err.message
-            : 'Failed to fetch and analyze audio URL.';
-        setAddSongError(message);
-      } finally {
-        setIsAddingSong(false);
-      }
-    },
-    [fluteProfile.name, persistAndSelectSong],
-  );
+  const handleClosePasteModal = useCallback(() => {
+    if (isSavingSong) return;
+    setIsPasteModalOpen(false);
+    setEditingSong(null);
+    setPasteError(null);
+  }, [isSavingSong]);
 
   const handleImportJson = useCallback(
     async (jsonText: string) => {
-      setIsAddingSong(true);
-      setAddSongError(null);
-      setAddSongProgress(40);
-      setAddSongStage('Validating song JSON…');
+      setIsSavingSong(true);
+      setPasteError(null);
       try {
         const jsonFile = new File([jsonText], 'imported-song.json', {
           type: 'application/json',
         });
         const imported = await importSongFromJsonFile(jsonFile);
-        await persistAndSelectSong(imported);
+        await persistAndSelectSong({
+          ...imported,
+          category: imported.category ?? 'my_notes',
+        });
       } catch (err) {
         const message =
           err instanceof Error ? err.message : 'Failed to import song JSON.';
-        setAddSongError(message);
+        setPasteError(message);
       } finally {
-        setIsAddingSong(false);
+        setIsSavingSong(false);
       }
     },
     [persistAndSelectSong],
@@ -814,7 +770,7 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (isAddSongOpen || isTunerOpen) return;
+      if (isPasteModalOpen || isTunerOpen) return;
 
       const target = event.target as HTMLElement | null;
       if (target) {
@@ -850,7 +806,7 @@ export function App() {
     activeNotes.length,
     handleSelectNote,
     handleTogglePlay,
-    isAddSongOpen,
+    isPasteModalOpen,
     isTunerOpen,
     safeActiveIndex,
   ]);
@@ -862,6 +818,9 @@ export function App() {
           songs={songPickerItems}
           selectedSongId={song.id}
           onSelectSong={handleSelectSong}
+          selectedCategory={selectedCategory}
+          onSelectCategory={handleSelectCategory}
+          categoryCounts={categoryCounts}
           instrument={instrument}
           onSelectInstrument={handleSelectInstrument}
           fluteProfiles={allFluteProfiles}
@@ -875,22 +834,15 @@ export function App() {
           onToggleAutoTranspose={handleToggleAutoTranspose}
           theme={theme}
           onToggleTheme={handleToggleTheme}
-          onOpenAddSong={handleOpenAddSong}
+          onOpenPasteSargam={handleOpenPasteSargam}
           onOpenTuner={handleOpenTuner}
-          canDeleteSong={canDeleteSong}
+          canEditSong={isUserSavedActive}
+          onEditSong={handleOpenEditSong}
+          canDeleteSong={isUserSavedActive}
           onDeleteSong={handleDeleteSong}
           activeKeyLabel={activeKeyLabel}
           isLoadingSamples={isLoadingSamples}
         />
-
-        {song.embedUrl && (
-          <SourceEmbedBar
-            embedUrl={song.embedUrl}
-            sourceUrl={song.sourceUrl}
-            sourcePlatform={song.sourcePlatform}
-            songTitle={song.title}
-          />
-        )}
 
         <InstrumentStage
           instrument={instrument}
@@ -947,18 +899,17 @@ export function App() {
         />
       </div>
 
-      <AddSongModal
-        isOpen={isAddSongOpen}
-        onClose={handleCloseAddSong}
-        onGenerateFromSongOrLink={handleGenerateFromSongOrLink}
-        onTranscribeFile={handleTranscribeFile}
-        onTranscribeUrl={handleTranscribeUrl}
+      <PasteSargamModal
+        isOpen={isPasteModalOpen}
+        onClose={handleClosePasteModal}
+        onSaveSong={persistAndSelectSong}
         onImportJson={handleImportJson}
-        aiBackendReady={aiBackendReady}
-        isBusy={isAddingSong}
-        progress={addSongProgress}
-        progressStage={addSongStage}
-        error={addSongError}
+        editingSong={editingSong}
+        defaultTonicMidi={activeTonicMidi}
+        defaultFingeringMode={fingeringMode}
+        notation={notation}
+        isBusy={isSavingSong}
+        error={pasteError}
       />
 
       <MicTunerModal

@@ -1,23 +1,40 @@
-import { ArrowRightLeft, Gauge, Moon, Music, Plus, Sun, Trash2 } from 'lucide-react';
+import {
+  ArrowRightLeft,
+  Gauge,
+  Moon,
+  Music,
+  Pencil,
+  Plus,
+  Sun,
+  Trash2,
+} from 'lucide-react';
 import type {
   BansuriFingeringMode,
   FluteProfile,
   InstrumentKind,
   NotationMode,
+  SongCategory,
 } from '../music/types';
 import { formatFluteProfileLabel } from './SwaraText';
+
+export type LibraryFilterCategory = 'all' | SongCategory;
 
 export interface SongPickerItem {
   id: string;
   title: string;
   artist: string;
   detectedKey: string;
+  category: SongCategory;
+  isUserSaved?: boolean;
 }
 
 export interface HeaderBarProps {
   songs: SongPickerItem[];
   selectedSongId: string;
   onSelectSong: (songId: string) => void;
+  selectedCategory?: LibraryFilterCategory;
+  onSelectCategory?: (category: LibraryFilterCategory) => void;
+  categoryCounts?: Partial<Record<LibraryFilterCategory, number>>;
   instrument: InstrumentKind;
   onSelectInstrument: (instrument: InstrumentKind) => void;
   fluteProfiles: FluteProfile[];
@@ -31,8 +48,10 @@ export interface HeaderBarProps {
   onToggleAutoTranspose: () => void;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
-  onOpenAddSong?: () => void;
+  onOpenPasteSargam?: () => void;
   onOpenTuner?: () => void;
+  canEditSong?: boolean;
+  onEditSong?: () => void;
   canDeleteSong?: boolean;
   onDeleteSong?: () => void;
   activeKeyLabel?: string;
@@ -52,10 +71,22 @@ const NOTATION_MODES: ReadonlyArray<{ id: NotationMode; label: string; isDev?: b
   { id: 'western', label: 'Western' },
 ];
 
+const CATEGORY_TABS: ReadonlyArray<{ id: LibraryFilterCategory; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'my_notes', label: 'My Notes' },
+  { id: 'alankar', label: 'Alankars' },
+  { id: 'raag', label: 'Raags' },
+  { id: 'hindi', label: 'Hindi' },
+  { id: 'nepali', label: 'Nepali' },
+];
+
 export function HeaderBar({
   songs,
   selectedSongId,
   onSelectSong,
+  selectedCategory = 'all',
+  onSelectCategory,
+  categoryCounts,
   instrument,
   onSelectInstrument,
   fluteProfiles,
@@ -69,8 +100,10 @@ export function HeaderBar({
   onToggleAutoTranspose,
   theme,
   onToggleTheme,
-  onOpenAddSong,
+  onOpenPasteSargam,
   onOpenTuner,
+  canEditSong = false,
+  onEditSong,
   canDeleteSong = false,
   onDeleteSong,
   activeKeyLabel,
@@ -107,20 +140,22 @@ export function HeaderBar({
                 </span>
               )}
             </div>
-            <span className="brand-subtitle">Bansuri &amp; Multi-Instrument Practice</span>
+            <span className="brand-subtitle">
+              Raag, Alankar, Hindi &amp; Nepali Bansuri Studio
+            </span>
           </div>
         </div>
 
         <div className="header-quick-actions">
-          {onOpenAddSong && (
+          {onOpenPasteSargam && (
             <button
               type="button"
               className="action-pill-primary"
-              onClick={onOpenAddSong}
-              title="Upload audio, hum a melody, or paste a YouTube/Spotify link"
+              onClick={onOpenPasteSargam}
+              title="Paste your own written Sargam notes and save them to your library"
             >
               <Plus size={15} strokeWidth={2.4} aria-hidden="true" />
-              <span>Add Song</span>
+              <span>Paste Sargam</span>
             </button>
           )}
 
@@ -154,30 +189,79 @@ export function HeaderBar({
             aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
             title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
           >
-            {theme === 'dark' ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}
+            {theme === 'dark' ? (
+              <Sun size={17} aria-hidden="true" />
+            ) : (
+              <Moon size={17} aria-hidden="true" />
+            )}
           </button>
         </div>
       </div>
 
+      {onSelectCategory && (
+        <div
+          className="category-filter-bar"
+          role="tablist"
+          aria-label="Practice library category"
+          data-testid="category-filter-bar"
+        >
+          {CATEGORY_TABS.map((tab) => {
+            const active = selectedCategory === tab.id;
+            const count = categoryCounts?.[tab.id];
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={`category-pill${active ? ' is-active' : ''}`}
+                onClick={() => onSelectCategory(tab.id)}
+              >
+                <span>{tab.label}</span>
+                {typeof count === 'number' && (
+                  <span className="category-pill-count">{count}</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       <div className="header-controls-grid">
         <div className="control-field control-field-song">
           <label htmlFor="studio-song-select" className="control-label">
-            Song
+            Practice Library
           </label>
           <div className="song-select-row">
             <select
               id="studio-song-select"
               className="studio-select"
               aria-label="Select song"
-              value={selectedSongId}
+              value={songs.length > 0 ? selectedSongId : ''}
+              disabled={songs.length === 0}
               onChange={(e) => onSelectSong(e.target.value)}
             >
-              {songs.map((song) => (
-                <option key={song.id} value={song.id}>
-                  {song.title} — {song.artist} ({song.detectedKey})
-                </option>
-              ))}
+              {songs.length === 0 ? (
+                <option value="">No saved notes yet — click + Paste Sargam</option>
+              ) : (
+                songs.map((song) => (
+                  <option key={song.id} value={song.id}>
+                    {song.title} — {song.artist} ({song.detectedKey})
+                  </option>
+                ))
+              )}
             </select>
+            {canEditSong && onEditSong && (
+              <button
+                type="button"
+                className="icon-button"
+                onClick={onEditSong}
+                aria-label="Edit saved notes"
+                title="Edit your saved Sargam notes"
+              >
+                <Pencil size={15} aria-hidden="true" />
+              </button>
+            )}
             {canDeleteSong && onDeleteSong && (
               <button
                 type="button"

@@ -1,10 +1,11 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { buildSongDocumentFromSargam } from '../../music';
 import type { FluteProfile, ResolvedNote } from '../../music/types';
 import { AccompanimentBar } from '../AccompanimentBar';
-import { AddSongModal } from '../AddSongModal';
 import { InstrumentStage } from '../InstrumentStage';
+import { PasteSargamModal } from '../PasteSargamModal';
 
 afterEach(() => {
   cleanup();
@@ -41,154 +42,91 @@ const SAMPLE_NOTE: ResolvedNote = {
   },
 };
 
-describe('AddSongModal v0.5.0 (Clean 2-Tab Zero-Jargon UX)', () => {
-  it('renders exactly 2 tabs with zero Gemini, API Key, or Tab Capture text across both tabs', () => {
+describe('PasteSargamModal (Personal Sargam Notes Editor)', () => {
+  it('parses pasted notes live, supports quick-insert chips, saves a valid SongDocumentV2, and has zero AI/YouTube/Gemini UI', () => {
+    const onSaveSong = vi.fn();
+    const onClose = vi.fn();
+
     const { container } = render(
-      <AddSongModal
+      <PasteSargamModal
         isOpen
-        onClose={vi.fn()}
-        onGenerateFromSongOrLink={vi.fn()}
-        onTranscribeFile={vi.fn()}
-        onTranscribeUrl={vi.fn()}
-        aiBackendReady
+        onClose={onClose}
+        onSaveSong={onSaveSong}
+        onImportJson={vi.fn()}
+        notation="devanagari"
       />,
     );
 
-    const tabs = screen.getAllByRole('tab');
-    expect(tabs).toHaveLength(2);
-    expect(tabs[0]).toHaveTextContent('Song Name or Link');
-    expect(tabs[1]).toHaveTextContent('Upload Audio or Hum');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/gemini|youtube|spotify|api key/i);
 
-    for (const tab of tabs) {
-      fireEvent.click(tab);
-      expect(container.textContent).not.toMatch(/gemini/i);
-      expect(container.textContent).not.toMatch(/api key/i);
-      expect(container.textContent).not.toMatch(/tab capture|capture playing tab/i);
-      expect(screen.queryByLabelText(/api key/i)).not.toBeInTheDocument();
-      expect(screen.queryByPlaceholderText(/AIza/i)).not.toBeInTheDocument();
-    }
+    const saveBtn = screen.getByRole('button', { name: /Save to My Notes/i });
+    expect(saveBtn).toBeDisabled();
+
+    fireEvent.change(screen.getByPlaceholderText(/The Mountain, Resham Firiri/i), {
+      target: { value: 'The Mountain' },
+    });
+    fireEvent.change(screen.getByPlaceholderText(/\[Main Hook\]/i), {
+      target: { value: "ga pa sa' ga' pa' ni" },
+    });
+
+    // Quick-insert chip appends cleanly
+    fireEvent.click(screen.getByRole('button', { name: 'D' }));
+
+    const preview = screen.getByTestId('sargam-live-preview');
+    expect(preview).toHaveTextContent('1 section · 7 notes');
+    expect(saveBtn).not.toBeDisabled();
+
+    fireEvent.click(saveBtn);
+    expect(onSaveSong).toHaveBeenCalledTimes(1);
+    const savedDoc = onSaveSong.mock.calls[0][0];
+    expect(savedDoc.title).toBe('The Mountain');
+    expect(savedDoc.category).toBe('my_notes');
+    expect(savedDoc.sections[0].notes.map((n: { swaraKey: string }) => n.swaraKey)).toEqual([
+      'G',
+      'P',
+      "S'",
+      "G'",
+      "P'",
+      'N',
+      'D',
+    ]);
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('shows friendly static-preview notice when aiBackendReady is false and hides it when true', () => {
-    const { rerender } = render(
-      <AddSongModal
-        isOpen
-        onClose={vi.fn()}
-        onGenerateFromSongOrLink={vi.fn()}
-        onTranscribeFile={vi.fn()}
-        aiBackendReady={false}
-      />,
-    );
+  it('pre-fills existing saved song in edit mode and preserves its id on update', () => {
+    const existing = buildSongDocumentFromSargam({
+      id: 'my-saved-1',
+      title: 'Resham Custom',
+      artist: 'Phone Notes',
+      category: 'nepali',
+      rawNotes: 'G G P D P G',
+      tonicMidi: 67,
+      detectedKey: 'G4 (G Major)',
+      bpm: 100,
+      taal: 'dadra',
+    });
 
-    const note = screen.getByTestId('ai-backend-static-note');
-    expect(note).toHaveTextContent(/Vercel/i);
-    expect(note).toHaveTextContent(/Upload Audio & Hum work right now/i);
-
-    rerender(
-      <AddSongModal
-        isOpen
-        onClose={vi.fn()}
-        onGenerateFromSongOrLink={vi.fn()}
-        onTranscribeFile={vi.fn()}
-        aiBackendReady
-      />,
-    );
-
-    expect(screen.queryByTestId('ai-backend-static-note')).not.toBeInTheDocument();
-  });
-
-  it('shows interactive YouTube timestamp section picker and submits selected startSec/endSec via onGenerateFromSongOrLink', () => {
-    const onGenerateFromSongOrLink = vi.fn();
-
+    const onSaveSong = vi.fn();
     render(
-      <AddSongModal
+      <PasteSargamModal
         isOpen
         onClose={vi.fn()}
-        onGenerateFromSongOrLink={onGenerateFromSongOrLink}
-        onTranscribeFile={vi.fn()}
+        onSaveSong={onSaveSong}
+        editingSong={existing}
       />,
     );
 
-    const input = screen.getByPlaceholderText(/The Mountain by Gorillaz/i);
-    fireEvent.change(input, { target: { value: 'https://youtu.be/dQw4w9WgXcQ' } });
+    expect(screen.getByText('Edit Saved Sargam Notes')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('Resham Custom')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('G G P D P G')).toBeInTheDocument();
 
-    expect(screen.getByTestId('detected-platform-chip')).toHaveTextContent('YouTube');
-    expect(screen.getByTestId('youtube-section-picker')).toBeInTheDocument();
-    expect(screen.getByTestId('section-range-readout')).toHaveTextContent('0:00 – 0:45 (45s)');
-
-    fireEvent.change(screen.getByLabelText('Section start timestamp'), { target: { value: '30' } });
-    fireEvent.change(screen.getByLabelText('Section end timestamp'), { target: { value: '65' } });
-    expect(screen.getByTestId('section-range-readout')).toHaveTextContent('0:30 – 1:05 (35s)');
-
-    fireEvent.click(screen.getByRole('button', { name: 'Pro' }));
-    fireEvent.click(screen.getByRole('button', { name: /Get Sargam for 0:30 – 1:05/i }));
-
-    expect(onGenerateFromSongOrLink).toHaveBeenCalledTimes(1);
-    expect(onGenerateFromSongOrLink).toHaveBeenCalledWith('https://youtu.be/dQw4w9WgXcQ', 'pro', {
-      startSec: 30,
-      endSec: 65,
-    });
-  });
-
-  it('routes direct .mp3 URLs to onTranscribeUrl when clicking Get Sargam Sheet', () => {
-    const onGenerateFromSongOrLink = vi.fn();
-    const onTranscribeUrl = vi.fn();
-
-    render(
-      <AddSongModal
-        isOpen
-        onClose={vi.fn()}
-        onGenerateFromSongOrLink={onGenerateFromSongOrLink}
-        onTranscribeFile={vi.fn()}
-        onTranscribeUrl={onTranscribeUrl}
-      />,
-    );
-
-    const input = screen.getByPlaceholderText(/The Mountain by Gorillaz/i);
-    fireEvent.change(input, {
-      target: { value: 'https://example.com/audio/flute_melody.mp3' },
-    });
-
-    expect(screen.getByTestId('detected-platform-chip')).toHaveTextContent('Direct Audio URL');
-    fireEvent.click(screen.getByRole('button', { name: /Get Sargam Sheet/i }));
-
-    expect(onTranscribeUrl).toHaveBeenCalledWith('https://example.com/audio/flute_melody.mp3', {
-      difficulty: 'intermediate',
-    });
-    expect(onGenerateFromSongOrLink).not.toHaveBeenCalled();
-  });
-
-  it('uploads full-length audio with title/artist/difficulty and displays Hum or Sing recorder on Tab 2', () => {
-    const onTranscribeFile = vi.fn();
-    render(
-      <AddSongModal
-        isOpen
-        initialTab="audio"
-        onClose={vi.fn()}
-        onTranscribeFile={onTranscribeFile}
-      />,
-    );
-
-    expect(screen.getByText(/Hum or Sing a Melody/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Hum or Sing/i })).toBeInTheDocument();
-    expect(screen.queryByLabelText('Clip start seconds')).not.toBeInTheDocument();
-
-    const fileInput = screen.getByLabelText('Choose audio file');
-    const file = new File(['audio-bytes'], 'the_mountain.mp3', { type: 'audio/mpeg' });
-    fireEvent.change(fileInput, { target: { files: [file] } });
-
-    fireEvent.change(screen.getByPlaceholderText(/e\.g\. Arijit Singh/i), {
-      target: { value: 'Gorillaz' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Beginner' }));
-    fireEvent.click(screen.getByRole('button', { name: /Convert to Sargam/i }));
-
-    expect(onTranscribeFile).toHaveBeenCalledTimes(1);
-    expect(onTranscribeFile).toHaveBeenCalledWith(file, {
-      title: 'the mountain',
-      artist: 'Gorillaz',
-      difficulty: 'beginner',
-    });
+    fireEvent.click(screen.getByRole('button', { name: /Update Saved Notes/i }));
+    expect(onSaveSong).toHaveBeenCalledTimes(1);
+    expect(onSaveSong.mock.calls[0][0].id).toBe('my-saved-1');
+    expect(onSaveSong.mock.calls[0][0].category).toBe('nepali');
   });
 });
 
@@ -209,7 +147,9 @@ describe('Sample loading indicators (v0.4.0)', () => {
       />,
     );
 
-    expect(screen.getByTestId('stage-loading-samples')).toHaveTextContent('Loading studio samples…');
+    expect(screen.getByTestId('stage-loading-samples')).toHaveTextContent(
+      'Loading studio samples…',
+    );
 
     rerender(
       <InstrumentStage

@@ -4,11 +4,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FluteProfile, ResolvedNote } from '../../music/types';
 import type { FluteDetectionResult, MicPitchReading } from '../../audio/types';
 import { AccompanimentBar } from '../AccompanimentBar';
-import { AddSongModal } from '../AddSongModal';
 import { ControlDeck } from '../ControlDeck';
 import { HeaderBar } from '../HeaderBar';
 import { MicTunerModal } from '../MicTunerModal';
-import { SourceEmbedBar } from '../SourceEmbedBar';
 
 afterEach(() => {
   cleanup();
@@ -53,112 +51,6 @@ const SAMPLE_TARGET_NOTE: ResolvedNote = {
   },
 };
 
-describe('AddSongModal', () => {
-  it('renders 2 clean tabs (Song Name or Link & Upload Audio or Hum), detects platforms, and submits callbacks', () => {
-    const onClose = vi.fn();
-    const onGenerateFromSongOrLink = vi.fn();
-    const onTranscribeFile = vi.fn();
-    const onImportJson = vi.fn();
-
-    render(
-      <AddSongModal
-        isOpen
-        onClose={onClose}
-        onGenerateFromSongOrLink={onGenerateFromSongOrLink}
-        onTranscribeFile={onTranscribeFile}
-        onImportJson={onImportJson}
-        progress={45}
-        progressStage="Generating Sargam sheet…"
-      />,
-    );
-
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(screen.getAllByRole('tab')).toHaveLength(2);
-    expect(screen.getByRole('tab', { name: /Song Name or Link/i })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-    expect(screen.getByRole('tab', { name: /Upload Audio or Hum/i })).toBeInTheDocument();
-    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '45');
-    expect(screen.getByText('Generating Sargam sheet…')).toBeInTheDocument();
-
-    // Tab 1: Song Name or Link
-    const songInput = screen.getByPlaceholderText(/The Mountain by Gorillaz/i);
-
-    fireEvent.change(songInput, { target: { value: 'https://youtu.be/dQw4w9WgXcQ' } });
-    expect(screen.getByTestId('detected-platform-chip')).toHaveTextContent('YouTube');
-
-    fireEvent.change(songInput, {
-      target: { value: 'https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC' },
-    });
-    expect(screen.getByTestId('detected-platform-chip')).toHaveTextContent('Spotify');
-
-    fireEvent.change(songInput, { target: { value: 'Kesariya' } });
-    expect(screen.getByTestId('detected-platform-chip')).toHaveTextContent('Song Search');
-
-    fireEvent.click(screen.getByRole('button', { name: 'Beginner' }));
-    fireEvent.click(screen.getByRole('button', { name: /Get Sargam Sheet/i }));
-    expect(onGenerateFromSongOrLink).toHaveBeenCalledTimes(1);
-    expect(onGenerateFromSongOrLink).toHaveBeenCalledWith('Kesariya', 'beginner');
-
-    // Tab 2: Upload Audio or Hum
-    fireEvent.click(screen.getByRole('tab', { name: /Upload Audio or Hum/i }));
-    const fileInput = screen.getByLabelText('Choose audio file');
-    const audioFile = new File(['dummy-audio'], 'tum_hi_ho.mp3', { type: 'audio/mpeg' });
-    fireEvent.change(fileInput, { target: { files: [audioFile] } });
-
-    fireEvent.click(screen.getByRole('button', { name: /Convert to Sargam/i }));
-    expect(onTranscribeFile).toHaveBeenCalledTimes(1);
-    expect(onTranscribeFile).toHaveBeenCalledWith(audioFile, {
-      title: 'tum hi ho',
-      artist: undefined,
-      difficulty: 'beginner',
-    });
-
-    // Footer Import JSON shortcut
-    expect(screen.getByRole('button', { name: /Import JSON/i })).toBeInTheDocument();
-
-    // Escape closes modal
-    fireEvent.keyDown(window, { key: 'Escape' });
-    expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it('resets stale form state when closed and reopened', () => {
-    const { rerender } = render(
-      <AddSongModal
-        isOpen
-        initialTab="song"
-        onClose={vi.fn()}
-        onTranscribeFile={vi.fn()}
-      />,
-    );
-
-    const songInput = screen.getByPlaceholderText(/The Mountain by Gorillaz/i);
-    fireEvent.change(songInput, { target: { value: 'Kesariya' } });
-    expect(songInput).toHaveValue('Kesariya');
-
-    // Close and reopen — stale songInput should be cleared
-    rerender(
-      <AddSongModal
-        isOpen={false}
-        initialTab="song"
-        onClose={vi.fn()}
-        onTranscribeFile={vi.fn()}
-      />,
-    );
-    rerender(
-      <AddSongModal
-        isOpen
-        initialTab="song"
-        onClose={vi.fn()}
-        onTranscribeFile={vi.fn()}
-      />,
-    );
-
-    expect(screen.getByPlaceholderText(/The Mountain by Gorillaz/i)).toHaveValue('');
-  });
-});
-
 describe('MicTunerModal', () => {
   it('displays 3-step flute detection wizard and triggers onUseDetectedFlute', () => {
     const onUseDetectedFlute = vi.fn();
@@ -192,7 +84,9 @@ describe('MicTunerModal', () => {
     );
 
     expect(screen.getByText(/Cover top 3 holes/i)).toBeInTheDocument();
-    expect(screen.getByTestId('detected-flute-card')).toHaveTextContent('D6 Soprano Bansuri (~10 in)');
+    expect(screen.getByTestId('detected-flute-card')).toHaveTextContent(
+      'D6 Soprano Bansuri (~10 in)',
+    );
 
     fireEvent.click(screen.getByRole('button', { name: 'Use This Flute' }));
     expect(onUseDetectedFlute).toHaveBeenCalledWith(SAMPLE_FLUTE);
@@ -336,47 +230,31 @@ describe('ControlDeck v0.3', () => {
   });
 });
 
-describe('SourceEmbedBar', () => {
-  it('returns null when embedUrl is absent and toggles sandboxed iframe when present', () => {
-    const { container, rerender } = render(<SourceEmbedBar />);
-    expect(container.firstChild).toBeNull();
-
-    rerender(
-      <SourceEmbedBar
-        embedUrl="https://www.youtube-nocookie.com/embed/abc123"
-        sourceUrl="https://youtu.be/abc123"
-        sourcePlatform="youtube"
-        songTitle="Kesariya"
-      />,
-    );
-
-    expect(screen.queryByTestId('source-embed-frame-wrap')).not.toBeInTheDocument();
-
-    const toggleBtn = screen.getByRole('button', { name: /Show Original Song/i });
-    expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
-    fireEvent.click(toggleBtn);
-
-    const iframe = screen.getByTitle(/Kesariya \(YouTube reference\)/i);
-    expect(iframe).toHaveAttribute('src', 'https://www.youtube-nocookie.com/embed/abc123');
-    expect(iframe).toHaveAttribute('loading', 'lazy');
-    expect(iframe).toHaveAttribute('allow', 'encrypted-media; picture-in-picture');
-
-    fireEvent.click(screen.getByRole('button', { name: /Hide/i }));
-    expect(screen.queryByTestId('source-embed-frame-wrap')).not.toBeInTheDocument();
-  });
-});
-
-describe('HeaderBar v0.3 actions', () => {
-  it('renders + Add Song, Tuner, Delete Song, and active key badge', () => {
-    const onOpenAddSong = vi.fn();
+describe('HeaderBar library categories & actions', () => {
+  it('renders + Paste Sargam, category filter tabs, Tuner, Edit/Delete saved notes, and active key badge', () => {
+    const onOpenPasteSargam = vi.fn();
     const onOpenTuner = vi.fn();
+    const onEditSong = vi.fn();
     const onDeleteSong = vi.fn();
+    const onSelectCategory = vi.fn();
 
     render(
       <HeaderBar
-        songs={[{ id: 's1', title: 'My Song', artist: 'Me', detectedKey: 'D4' }]}
+        songs={[
+          {
+            id: 's1',
+            title: 'My Song',
+            artist: 'Me',
+            detectedKey: 'D4',
+            category: 'my_notes',
+            isUserSaved: true,
+          },
+        ]}
         selectedSongId="s1"
         onSelectSong={vi.fn()}
+        selectedCategory="all"
+        onSelectCategory={onSelectCategory}
+        categoryCounts={{ all: 25, my_notes: 1, alankar: 5, raag: 8, hindi: 6, nepali: 5 }}
         instrument="bansuri"
         onSelectInstrument={vi.fn()}
         fluteProfiles={[SAMPLE_FLUTE]}
@@ -390,8 +268,10 @@ describe('HeaderBar v0.3 actions', () => {
         onToggleAutoTranspose={vi.fn()}
         theme="light"
         onToggleTheme={vi.fn()}
-        onOpenAddSong={onOpenAddSong}
+        onOpenPasteSargam={onOpenPasteSargam}
         onOpenTuner={onOpenTuner}
+        canEditSong
+        onEditSong={onEditSong}
         canDeleteSong
         onDeleteSong={onDeleteSong}
         activeKeyLabel="D6"
@@ -399,12 +279,19 @@ describe('HeaderBar v0.3 actions', () => {
     );
 
     expect(screen.getByTestId('active-key-badge')).toHaveTextContent('Key: D6');
+    expect(screen.getByTestId('category-filter-bar')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Add Song/i }));
-    expect(onOpenAddSong).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('tab', { name: /Nepali/i }));
+    expect(onSelectCategory).toHaveBeenCalledWith('nepali');
+
+    fireEvent.click(screen.getByRole('button', { name: /Paste Sargam/i }));
+    expect(onOpenPasteSargam).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: /Tuner/i }));
     expect(onOpenTuner).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: /Edit saved notes/i }));
+    expect(onEditSong).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: /Delete saved song/i }));
     expect(onDeleteSong).toHaveBeenCalledTimes(1);

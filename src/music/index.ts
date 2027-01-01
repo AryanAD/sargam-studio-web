@@ -12,6 +12,7 @@ export type {
   NoteEvent,
   RecorderFingering,
   ResolvedNote,
+  SongCategory,
   SongDocumentV2,
   SongSection,
   SwaraKey,
@@ -44,3 +45,16 @@ export { getGuitarPosition, getRecorderFingering } from './instruments';
 export { validateSongDocument } from './validator';
 
 export { DEMO_SONGS } from './demos';
+export { PRACTICE_LIBRARY } from './library';
+export {
+  buildSongDocumentFromSargam,
+  parseSargamText,
+  songSectionsToRawText,
+} from './sargamParser';
+export type {
+  BuildSongFromSargamInput,
+  ParsedSargamNote,
+  ParsedSargamSection,
+  ParseSargamOptions,
+  ParseSargamResult,
+} from './sargamParser';

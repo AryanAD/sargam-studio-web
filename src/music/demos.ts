@@ -2,7 +2,7 @@ import { midiToFreq, SWARA_SEMITONES } from './swaras';
 import type { NoteEvent, SongDocumentV2, SwaraKey } from './types';
 import { validateSongDocument } from './validator';
 
-interface NoteSpec {
+export interface NoteSpec {
   swaraKey: SwaraKey;
   beats: number;
   ornament?: NoteEvent['ornament'];
@@ -10,7 +10,7 @@ interface NoteSpec {
   lyric?: string;
 }
 
-function buildNotes(
+export function buildNotes(
   sectionId: string,
   tonicMidi: number,
   specs: readonly NoteSpec[],
@@ -42,6 +42,7 @@ const THE_MOUNTAIN_DEMO: SongDocumentV2 = {
   title: 'The Mountain',
   artist: 'Gorillaz (Bansuri Study)',
   sourceType: 'demo',
+  category: 'hindi',
   detectedKey: 'D major',
   tonicMidi: THE_MOUNTAIN_TONIC,
   ragaHint: 'Bilawal Thaat / D Major',
@@ -175,6 +176,7 @@ const RAGA_BHUPALI_DEMO: SongDocumentV2 = {
   title: 'Raga Bhupali — Pentatonic Foundation',
   artist: 'Traditional Hindustani',
   sourceType: 'demo',
+  category: 'raag',
   detectedKey: 'G major (Pentatonic)',
   tonicMidi: BHUPALI_TONIC,
   ragaHint: 'Raga Bhupali (Audav-Audav · Kalyan Thaat)',
@@ -262,6 +264,7 @@ const RAGA_YAMAN_DEMO: SongDocumentV2 = {
   title: 'Raga Yaman — Evening Kalyan Study',
   artist: 'Traditional Hindustani',
   sourceType: 'demo',
+  category: 'raag',
   detectedKey: 'C Lydian (Kalyan Thaat)',
   tonicMidi: YAMAN_TONIC,
   ragaHint: 'Raga Yaman (Kalyan Thaat · Tivra Ma)',

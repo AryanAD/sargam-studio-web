@@ -29,6 +29,7 @@ export type NotationMode = 'devanagari' | 'english' | 'western';
 export type BansuriFingeringMode = 'hindustani_3_closed' | 'beginner_6_closed';
 export type InstrumentKind = 'bansuri' | 'piano' | 'recorder' | 'guitar';
 export type DifficultyLevel = 'beginner' | 'intermediate' | 'pro';
+export type SongCategory = 'alankar' | 'raag' | 'hindi' | 'nepali' | 'my_notes';
 export type TaalId = 'off' | 'metronome' | 'keherwa' | 'dadra' | 'teentaal' | 'rupak';
 export type TanpuraTuning = 'pa_sa' | 'ma_sa' | 'ni_sa';
 
@@ -98,6 +99,8 @@ export interface SongDocumentV2 {
   title: string;
   artist: string;
   sourceType: 'demo' | 'upload_browser' | 'upload_backend' | 'youtube_local' | 'custom';
+  category?: SongCategory;
+  rawNotes?: string;
   sourceUrl?: string;
   sourcePlatform?: 'youtube' | 'spotify' | 'audio_url' | 'mic';
   embedUrl?: string;
