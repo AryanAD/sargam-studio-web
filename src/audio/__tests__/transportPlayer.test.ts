@@ -943,4 +943,32 @@ describe('createBansuriPlayer', () => {
 
     engine.dispose();
   });
+
+  it('onSamplesLoadingChange emits true on first voice creation and false once samples finish loading', async () => {
+    mockState.setAutoLoadSamples(false);
+
+    const player = createBansuriPlayer();
+    const states: boolean[] = [];
+    const unsubscribe = player.onSamplesLoadingChange?.((loading) => {
+      states.push(loading);
+    });
+
+    await player.ensureStarted();
+    expect(player.getSamplesLoading?.()).toBe(true);
+    expect(states).toEqual([true]);
+
+    // Complete async sample load
+    const sampler = mockState.samplers[0];
+    expect(sampler).toBeDefined();
+    if (sampler) {
+      sampler.loaded = true;
+      sampler.onload?.();
+    }
+
+    expect(player.getSamplesLoading?.()).toBe(false);
+    expect(states).toEqual([true, false]);
+
+    unsubscribe?.();
+    player.dispose();
+  });
 });

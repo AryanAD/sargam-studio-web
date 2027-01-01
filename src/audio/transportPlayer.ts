@@ -84,14 +84,18 @@ export function createBansuriPlayer(): BansuriPlayerAPI {
   };
 
   const getActiveVoice = (): InstrumentVoice => {
-    let voice = voices[activeInstrument];
+    const kind = activeInstrument;
+    let voice = voices[kind];
     if (!voice) {
-      voice = createInstrumentVoice(activeInstrument, {
+      voice = createInstrumentVoice(kind, {
         onLoadingChange: () => {
-          notifyLoadingChange();
+          if (voices[kind]) {
+            notifyLoadingChange();
+          }
         },
       });
-      voices[activeInstrument] = voice;
+      voices[kind] = voice;
+      notifyLoadingChange();
     }
     return voice;
   };
