@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check if web app is scaffolded
+        id: check
+        run: |
+          if [ -f "package.json" ]; then
+            echo "has_app=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_app=false" >> "$GITHUB_OUTPUT"
+            echo "Foundation release (no package.json yet) — skipping Node build checks."
+          fi
+
+      - name: Setup Node.js
+        if: steps.check.outputs.has_app == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        if: steps.check.outputs.has_app == 'true'
+        run: npm ci
+
+      - name: Typecheck
+        if: steps.check.outputs.has_app == 'true'
+        run: npm run typecheck
+
+      - name: Lint
+        if: steps.check.outputs.has_app == 'true'
+        run: npm run lint
+
+      - name: Unit tests
+        if: steps.check.outputs.has_app == 'true'
+        run: npm test -- --run
+
+      - name: Production build
+        if: steps.check.outputs.has_app == 'true'
+        run: npm run build

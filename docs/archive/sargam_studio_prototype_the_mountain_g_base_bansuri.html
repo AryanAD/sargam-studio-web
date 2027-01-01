@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sargam Studio Prototype — The Mountain (G Base Bansuri)</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --surface: #fdfcfc;
+      --surface-bright: #ffffff;
+      --surface-dim: #f2f0f0;
+      --on-surface: #141414;
+      --on-surface-variant: #5f6368;
+      --outline: #727676;
+      --stroke-default: #dadce0;
+      --primary: #2575fc;
+      --accent-container: #dcf1ff;
+      --r-m: 12px;
+      --r-l: 16px;
+      --r-full: 999px;
+      --ff-sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --surface: #0f0f0f;
+        --surface-bright: #1c1c1c;
+        --surface-dim: #141414;
+        --on-surface: #e8eaed;
+        --on-surface-variant: #9aa0a6;
+        --outline: #9a9b9c;
+        --stroke-default: #2d2f38;
+        --primary: #9dd2ff;
+        --accent-container: #192967;
+      }
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body, svg, button, input, select { font-family: var(--ff-sans); }
+    body {
+      margin: 0;
+      padding: 20px;
+      color: var(--on-surface);
+      background: var(--surface);
+      display: flex;
+      justify-content: center;
+    }
+    .widget-container { width: 100%; max-width: 680px; display: flex; flex-direction: column; gap: 14px; }
+    .app-header { display: flex; flex-direction: column; gap: 4px; }
+    .app-title { font-size: 20px; font-weight: 600; margin: 0; }
+    .app-subtitle { font-size: 13px; color: var(--on-surface-variant); margin: 0; }
+    .stage-panel { background: var(--surface-dim); border-radius: var(--r-l); padding: 18px; display: flex; flex-direction: column; gap: 14px; }
+    .top-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+    .phase-row { display: flex; flex-wrap: wrap; gap: 8px; }
+    .chip {
+      font-size: 13px;
+      padding: 7px 13px;
+      border-radius: var(--r-full);
+      border: 1px solid var(--stroke-default);
+      background: var(--surface-bright);
+      color: var(--on-surface);
+      cursor: pointer;
+    }
+    .chip.is-active { background: var(--accent-container); border-color: var(--primary); font-weight: 500; }
+    .btn-primary {
+      font-size: 13px;
+      font-weight: 500;
+      padding: 8px 16px;
+      border-radius: var(--r-full);
+      border: none;
+      background: var(--primary);
+      color: #0f0f0f;
+      cursor: pointer;
+    }
+    @media (prefers-color-scheme: light) {
+      .btn-primary { color: #ffffff; }
+    }
+    .flute-wrap { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 14px; background: var(--surface-bright); border-radius: var(--r-m); }
+    .note-readout { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; justify-content: center; }
+    .note-big { font-size: 32px; font-weight: 600; color: var(--on-surface); line-height: 1.1; }
+    .note-meta { font-size: 13px; color: var(--on-surface-variant); font-variant-numeric: tabular-nums; }
+    .breath-pill { font-size: 12px; padding: 3px 10px; border-radius: var(--r-full); background: var(--accent-container); color: var(--on-surface); }
+    .section-note { font-size: 13px; color: var(--on-surface-variant); margin: 0; }
+    .notes-strip { display: flex; flex-wrap: wrap; gap: 6px; }
+    .note-btn {
+      font-size: 15px;
+      padding: 7px 12px;
+      border-radius: var(--r-m);
+      border: 1px solid var(--stroke-default);
+      background: var(--surface-bright);
+      color: var(--on-surface);
+      cursor: pointer;
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      min-width: 46px;
+      transition: background 0.12s ease, border-color 0.12s ease;
+    }
+    .note-btn.is-hold { min-width: 64px; }
+    .note-btn.is-playing { background: var(--accent-container); border-color: var(--primary); }
+    .note-sub { font-size: 12px; color: var(--on-surface-variant); font-variant-numeric: tabular-nums; margin-top: 2px; }
+    .control-deck { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; background: var(--surface-bright); border-radius: var(--r-m); }
+    .slider-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+    .slider-label { font-size: 13px; font-weight: 500; }
+    .slider-box { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 200px; }
+    .slider-box input[type="range"] { flex: 1; accent-color: var(--primary); cursor: pointer; }
+    .slider-val { font-size: 13px; font-variant-numeric: tabular-nums; min-width: 64px; text-align: right; color: var(--on-surface-variant); }
+    .hint-line { font-size: 12px; color: var(--on-surface-variant); margin: 0; text-align: center; }
+    svg.bansuri-svg { width: 100%; max-width: 520px; height: auto; display: block; }
+  </style>
+</head>
+<body>
+  <div class="widget-container">
+    <header class="app-header">
+      <h1 class="app-title">The Mountain — Gorillaz (G Base Bansuri)</h1>
+      <p class="app-subtitle">Reference prototype · All 6 holes closed = सा (D4) · Devanagari beginner notation</p>
+    </header>
+
+    <div class="stage-panel">
+      <div class="top-bar">
+        <div class="phase-row" role="group" aria-label="Intro sections">
+          <button type="button" class="chip is-active" aria-pressed="true" data-phase="p0">0. 0:00 Alap</button>
+          <button type="button" class="chip" aria-pressed="false" data-phase="p1">1. Before Tabla</button>
+          <button type="button" class="chip" aria-pressed="false" data-phase="p2">2. With Tabla</button>
+          <button type="button" class="chip" aria-pressed="false" data-phase="p3">3. Into Part 2</button>
+        </div>
+        <button type="button" id="btn-play" class="btn-primary">Play Section</button>
+      </div>
+
+      <div class="flute-wrap">
+        <div class="note-readout">
+          <span id="cur-sargam" class="note-big">प</span>
+          <span id="cur-meta" class="note-meta">A4 · 2 holes closed</span>
+          <span id="cur-breath" class="breath-pill">Steady breath</span>
+        </div>
+
+        <svg class="bansuri-svg" viewBox="0 0 520 88" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="G Base Bansuri 6-hole fingering diagram">
+          <rect x="20" y="24" width="480" height="40" rx="20" fill="none" stroke="var(--outline)" stroke-width="1.5"/>
+          <circle cx="72" cy="44" r="9" fill="none" stroke="var(--on-surface-variant)" stroke-width="1.25"/>
+          <text x="72" y="79" font-size="12" text-anchor="middle" fill="var(--on-surface-variant)">Blow</text>
+
+          <line x1="295" y1="20" x2="295" y2="68" stroke="var(--stroke-default)" stroke-width="1" stroke-dasharray="3 3"/>
+
+          <circle id="h0" cx="158" cy="44" r="10.5" fill="var(--on-surface)" stroke="var(--on-surface)" stroke-width="1.5"/>
+          <circle id="h1" cx="206" cy="44" r="10.5" fill="var(--on-surface)" stroke="var(--on-surface)" stroke-width="1.5"/>
+          <circle id="h2" cx="254" cy="44" r="10.5" fill="none" stroke="var(--on-surface)" stroke-width="1.5"/>
+          <circle id="h3" cx="336" cy="44" r="10.5" fill="none" stroke="var(--on-surface)" stroke-width="1.5"/>
+          <circle id="h4" cx="384" cy="44" r="10.5" fill="none" stroke="var(--on-surface)" stroke-width="1.5"/>
+          <circle id="h5" cx="432" cy="44" r="10.5" fill="none" stroke="var(--on-surface)" stroke-width="1.5"/>
+
+          <text x="158" y="16" font-size="12" text-anchor="middle" fill="var(--on-surface-variant)">L1</text>
+          <text x="206" y="16" font-size="12" text-anchor="middle" fill="var(--on-surface-variant)">L2</text>
+          <text x="254" y="16" font-size="12" text-anchor="middle" fill="var(--on-surface-variant)">L3</text>
+          <text x="336" y="16" font-size="12" text-anchor="middle" fill="var(--on-surface-variant)">R1</text>
+          <text x="384" y="16" font-size="12" text-anchor="middle" fill="var(--on-surface-variant)">R2</text>
+          <text x="432" y="16" font-size="12" text-anchor="middle" fill="var(--on-surface-variant)">R3</text>
+        </svg>
+
+        <p class="hint-line">Filled hole = closed · Hollow hole = open · Tap any note below to hear it</p>
+      </div>
+
+      <p id="section-desc" class="section-note"></p>
+
+      <div id="notes-strip" class="notes-strip"></div>
+
+      <div class="control-deck">
+        <div class="slider-row">
+          <label class="slider-label" for="in-bpm">Tempo (BPM)</label>
+          <div class="slider-box">
+            <input id="in-bpm" type="range" min="44" max="120" step="2" value="72">
+            <span id="val-bpm" class="slider-val">72 BPM</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const NOTE_INFO = {
+      S:  { label: 'सा',  pitch: 'D4',  freq: 293.66, holes: [1,1,1,1,1,1], desc: 'All 6 holes closed', breath: 'Soft breath' },
+      R:  { label: 'रे',  pitch: 'E4',  freq: 329.63, holes: [1,1,1,1,1,0], desc: '5 holes closed', breath: 'Soft breath' },
+      G:  { label: 'ग',   pitch: 'F#4', freq: 369.99, holes: [1,1,1,1,0,0], desc: '4 holes closed', breath: 'Soft breath' },
+      M:  { label: 'म',   pitch: 'G4',  freq: 392.00, holes: [1,1,1,0,0,0], desc: '3 holes closed', breath: 'Steady breath' },
+      P:  { label: 'प',   pitch: 'A4',  freq: 440.00, holes: [1,1,0,0,0,0], desc: '2 holes closed', breath: 'Steady breath' },
+      D:  { label: 'ध',   pitch: 'B4',  freq: 493.88, holes: [1,0,0,0,0,0], desc: '1 hole closed',  breath: 'Steady breath' },
+      N:  { label: 'नि',  pitch: 'C#5', freq: 554.37, holes: [0,0,0,0,0,0], desc: 'All 6 holes open', breath: 'Light breath' },
+      S2: { label: 'सा̇', pitch: 'D5',  freq: 587.33, holes: [1,1,1,1,1,1], desc: 'All 6 holes closed', breath: 'Faster breath' }
+    };
+
+    const SONG_DATA = {
+      p0: {
+        description: '0:00–1:00 slow floating alap — hold each long note gently and breathe between long bars.',
+        notes: [
+          { n: 'P', b: 3 }, { n: 'M', b: 1 }, { n: 'G', b: 3 },
+          { n: 'S', b: 2 }, { n: 'R', b: 1 }, { n: 'G', b: 1.5 }, { n: 'M', b: 1.5 }, { n: 'P', b: 3 }, { n: 'M', b: 1 }, { n: 'G', b: 2 },
+          { n: 'G', b: 1 }, { n: 'M', b: 1 }, { n: 'P', b: 1 }, { n: 'D', b: 3.5 }, { n: 'P', b: 1 }, { n: 'M', b: 1 }, { n: 'G', b: 2 },
+          { n: 'S', b: 1.5 }, { n: 'R', b: 1 }, { n: 'G', b: 1.5 }, { n: 'P', b: 1 }, { n: 'D', b: 1 }, { n: 'N', b: 1.5 },
+          { n: 'S2', b: 3.5 }, { n: 'N', b: 1 }, { n: 'D', b: 1.5 }, { n: 'P', b: 2 }, { n: 'M', b: 1 }, { n: 'G', b: 2 },
+          { n: 'R', b: 1.5 }, { n: 'G', b: 1.5 }, { n: 'M', b: 1 }, { n: 'G', b: 1 }, { n: 'R', b: 1.5 }, { n: 'S', b: 3 }
+        ]
+      },
+      p1: {
+        description: 'Slow opening rise right before the tabla drops in.',
+        notes: [
+          { n: 'S', b: 1 }, { n: 'G', b: 1 }, { n: 'M', b: 1 }, { n: 'D', b: 4 },
+          { n: 'N', b: 1 }, { n: 'D', b: 1 }, { n: 'P', b: 1 }, { n: 'D', b: 1 },
+          { n: 'N', b: 2 }, { n: 'D', b: 1 }, { n: 'P', b: 4 }
+        ]
+      },
+      p2: {
+        description: 'Gentle wave that plays as the tabla rhythm enters.',
+        notes: [
+          { n: 'M', b: 1 }, { n: 'D', b: 0.5 }, { n: 'P', b: 0.5 }, { n: 'D', b: 0.5 },
+          { n: 'P', b: 0.5 }, { n: 'M', b: 2.5 }, { n: 'G', b: 0.5 }, { n: 'R', b: 2 },
+          { n: 'R', b: 0.5 }, { n: 'P', b: 0.5 }, { n: 'M', b: 2 },
+          { n: 'G', b: 0.5 }, { n: 'R', b: 1.5 }, { n: 'R', b: 0.5 }, { n: 'M', b: 0.5 }, { n: 'G', b: 3.5 }
+        ]
+      },
+      p3: {
+        description: 'Bridge straight into Part 2 (ग प सा̇, ग प नि).',
+        notes: [
+          { n: 'G', b: 1 }, { n: 'P', b: 1 }, { n: 'S2', b: 3.5 },
+          { n: 'G', b: 1 }, { n: 'P', b: 1 }, { n: 'N', b: 2.5 },
+          { n: 'N', b: 1 }, { n: 'D', b: 1 }, { n: 'P', b: 1 }, { n: 'M', b: 2 }
+        ]
+      }
+    };
+
+    let audioCtx = null;
+    let currentPhase = 'p0';
+    let bpm = 72;
+    let isPlaying = false;
+    let playTimer = null;
+    let activeIdx = 0;
+
+    function ensureAudio() {
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) audioCtx = new AC();
+      }
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+    }
+
+    function playTone(freq, durationSec) {
+      ensureAudio();
+      if (!audioCtx) return;
+      const now = audioCtx.currentTime;
+      const osc1 = audioCtx.createOscillator();
+      const osc2 = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      const g2 = audioCtx.createGain();
+      const filter = audioCtx.createBiquadFilter();
+
+      osc1.type = 'sine';
+      osc1.frequency.setValueAtTime(freq, now);
+      osc2.type = 'triangle';
+      osc2.frequency.setValueAtTime(freq * 2, now);
+      g2.gain.setValueAtTime(0.08, now);
+
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(1600, now);
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.24, now + 0.055);
+      gain.gain.setValueAtTime(0.22, now + Math.max(0.08, durationSec - 0.1));
+      gain.gain.exponentialRampToValueAtTime(0.001, now + durationSec);
+
+      osc1.connect(filter);
+      osc2.connect(g2);
+      g2.connect(filter);
+      filter.connect(gain);
+      gain.connect(audioCtx.destination);
+
+      osc1.start(now);
+      osc2.start(now);
+      osc1.stop(now + durationSec + 0.02);
+      osc2.stop(now + durationSec + 0.02);
+    }
+
+    function showFingering(noteKey) {
+      const info = NOTE_INFO[noteKey] || NOTE_INFO.S;
+      document.getElementById('cur-sargam').textContent = info.label;
+      document.getElementById('cur-meta').textContent = info.pitch + ' · ' + info.desc;
+      document.getElementById('cur-breath').textContent = info.breath;
+      const ink = getComputedStyle(document.documentElement).getPropertyValue('--on-surface').trim() || '#141414';
+      info.holes.forEach((closed, i) => {
+        const el = document.getElementById('h' + i);
+        if (!el) return;
+        el.setAttribute('fill', closed ? ink : 'none');
+        el.setAttribute('stroke', ink);
+      });
+    }
+
+    function renderStrip() {
+      const section = SONG_DATA[currentPhase];
+      document.getElementById('section-desc').textContent = section.description;
+      const strip = document.getElementById('notes-strip');
+      strip.replaceChildren();
+      section.notes.forEach((item, idx) => {
+        const info = NOTE_INFO[item.n];
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'note-btn' + (item.b >= 2 ? ' is-hold' : '') + (idx === activeIdx ? ' is-playing' : '');
+        const top = document.createElement('span');
+        top.textContent = info.label;
+        const sub = document.createElement('span');
+        sub.className = 'note-sub';
+        sub.textContent = item.b + 'b';
+        btn.appendChild(top);
+        btn.appendChild(sub);
+        btn.addEventListener('click', () => {
+          stopPlayback();
+          activeIdx = idx;
+          highlightNote(idx);
+          playTone(info.freq, Math.max(0.32, (60 / bpm) * item.b));
+        });
+        strip.appendChild(btn);
+      });
+      if (section.notes[activeIdx]) showFingering(section.notes[activeIdx].n);
+    }
+
+    function highlightNote(idx) {
+      const notes = SONG_DATA[currentPhase].notes;
+      if (!notes[idx]) return;
+      showFingering(notes[idx].n);
+      document.querySelectorAll('#notes-strip .note-btn').forEach((b, i) => {
+        b.classList.toggle('is-playing', i === idx);
+      });
+    }
+
+    function stopPlayback() {
+      isPlaying = false;
+      if (playTimer) {
+        clearTimeout(playTimer);
+        playTimer = null;
+      }
+      document.getElementById('btn-play').textContent = 'Play Section';
+    }
+
+    function startPlayback() {
+      ensureAudio();
+      stopPlayback();
+      isPlaying = true;
+      document.getElementById('btn-play').textContent = 'Stop';
+      const notes = SONG_DATA[currentPhase].notes;
+      let idx = 0;
+      function step() {
+        if (!isPlaying || idx >= notes.length) {
+          stopPlayback();
+          return;
+        }
+        activeIdx = idx;
+        highlightNote(idx);
+        const item = notes[idx];
+        const info = NOTE_INFO[item.n];
+        const durSec = (60 / bpm) * item.b;
+        playTone(info.freq, durSec * 0.96);
+        idx += 1;
+        playTimer = setTimeout(step, durSec * 1000);
+      }
+      step();
+    }
+
+    document.querySelectorAll('[data-phase]').forEach(chip => {
+      chip.addEventListener('click', () => {
+        stopPlayback();
+        currentPhase = chip.dataset.phase;
+        activeIdx = 0;
+        document.querySelectorAll('[data-phase]').forEach(c => {
+          const active = c.dataset.phase === currentPhase;
+          c.classList.toggle('is-active', active);
+          c.setAttribute('aria-pressed', active ? 'true' : 'false');
+        });
+        renderStrip();
+      });
+    });
+
+    document.getElementById('btn-play').addEventListener('click', () => {
+      if (isPlaying) stopPlayback();
+      else startPlayback();
+    });
+
+    const slider = document.getElementById('in-bpm');
+    const valBpm = document.getElementById('val-bpm');
+    slider.addEventListener('input', () => {
+      bpm = Math.max(44, Math.min(120, parseInt(slider.value, 10) || 72));
+      valBpm.textContent = bpm + ' BPM';
+    });
+
+    renderStrip();
+  </script>
+</body>
+</html>
