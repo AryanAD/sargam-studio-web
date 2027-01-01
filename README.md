@@ -2,7 +2,7 @@
 
 > An interactive, 100% browser-native **Indian Sargam (`सा रे ग म प ध नि`) & Bansuri practice studio** — featuring live SVG fingering diagrams with half-holes, Web Audio Indian classical accompaniment, live microphone pitch feedback, and client-side audio-to-sargam transcription.
 
-**Live Demo (GitHub Pages):** `https://aryanad.github.io/sargam-studio-web/` *(auto-deploys starting with `v0.2.0`)*
+**Live Demo (GitHub Pages):** [https://aryanad.github.io/sargam-studio-web/](https://aryanad.github.io/sargam-studio-web/)
 
 ---
 
@@ -25,7 +25,7 @@
 
 | Repo | Platform | Status |
 | :--- | :--- | :---: |
-| **[sargam-studio-web](https://github.com/AryanAD/sargam-studio-web)** *(this repo)* | Public Web App / PWA (GitHub Pages, 100% client-side) | **Active (`v0.1.0`)** |
+| **[sargam-studio-web](https://github.com/AryanAD/sargam-studio-web)** *(this repo)* | Public Web App / PWA (GitHub Pages, 100% client-side) | **Active (`v0.2.0`)** |
 | `sargam-studio-mobile` | Mobile App (iOS & Android reusing core music/audio modules) | Planned |
 | `sargam-studio-desktop` | Downloadable Desktop App (with optional local GPU stem separation) | Planned |
 
@@ -34,10 +34,21 @@
 ## Engineering Roadmap
 
 - [x] **`v0.1.0` — Architecture & Repository Foundation:** System architecture ([docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)), reusable musicology skill, CI & GitHub Pages workflows, developer governance.
-- [ ] **`v0.2.0` — Core Player & Multi-Instrument Engine:** Vite + React + TypeScript scaffold, dual Bansuri SVG (w/ half-holes), Piano/Recorder/Guitar views, `Tone.js` Bansuri playback, live GitHub Pages deploy.
+- [x] **`v0.2.0` — Core Player & Multi-Instrument Engine:** Vite + React + TypeScript scaffold, dual Bansuri SVG (w/ half-holes), Piano/Recorder/Guitar views, `Tone.js` Bansuri playback, live GitHub Pages deploy.
 - [ ] **`v0.3.0` — Studio Mixer & Live Mic Tuner:** Tanpura drone, Sitar, Tabla taals, A-B loop, `pitchy` live tuner & "Detect My Flute Scale" wizard.
 - [ ] **`v0.4.0` — Browser Transcription, Play-Along & Note Editor:** Client-side `@spotify/basic-pitch` Worker, Play-Along audio time-stretching, inline Note Editor, IndexedDB library.
 - [ ] **`v1.0.0` — Public Launch:** Full PWA offline polish, printable PDF charts, accessibility audit, and test suite.
+
+---
+
+## Local Development
+
+```bash
+npm install
+npm run dev      # Start local Vite dev server
+npm test         # Run Vitest unit & component tests
+npm run build    # Typecheck and build production bundle
+```
 
 ---
 
